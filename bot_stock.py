@@ -10,18 +10,6 @@ def run_stock_bot():
     candidates_us = get_stock_candidates("US")
 
     all_candidates = candidates_kr + candidates_us
-    
-    # 중복 매수 방지 로직: 이미 보유중인 종목은 후보에서 제외
-    active_trades = db_client.get_active_trades()
-    active_tickers = [t["ticker"] for t in active_trades if t["market"] in ("KR", "US")]
-    
-    filtered_candidates = []
-    for c in all_candidates:
-        ticker = c["name"].split("(")[-1].replace(")", "").strip() if "(" in c["name"] else c["name"]
-        if ticker not in active_tickers:
-            filtered_candidates.append(c)
-            
-    all_candidates = filtered_candidates
 
     if not all_candidates:
         print("[Stock] 추천할 만한 상승 주식이 없습니다.")
@@ -35,40 +23,81 @@ def run_stock_bot():
     # ---------------------------
     from ai_engine import get_ai_score
     print(f"[Stock] 1차 기술적 분석 1위: {best['name']} (점수: {best['score']}점). AI 분석을 시작합니다...")
-    ai_score, ai_reason = get_ai_score(best['name'], best['price'], best['score'], "주식")
+    
+    # AI 엔진에 raw 지표 통째로 전달
+    ai_score, ai_reason = get_ai_score(best, "주식")
     
     print(f" -> AI 점수: {ai_score}점 / 사유: {ai_reason}")
     best['score'] += ai_score
     best['internal_reason'] += f" | [AI 딥러닝 판단] {ai_reason} (+{ai_score}점)"
 
-    # AI 평가 이후에도 비중이 0 이하라면 보류 (technical 점수 기준 비중)
     ratio = best.get("ratio", 0.0)
-    # AI가 8점 이상의 고득점을 주면 비중을 10% 추가 (최대 1.0)
     if ai_score >= 8:
         ratio = min(1.0, ratio + 0.1)
 
     if ratio <= 0.0:
-        print(
-            f"[Stock] 가장 점수가 높은 종목({best['name']})도 매수 기준(비중 0%)에 미달하여 매매를 보류합니다."
-        )
+        print(f"[Stock] 가장 점수가 높은 종목({best['name']})도 매수 기준에 미달하여 보류합니다.")
         return
 
-    atr = best.get("atr", best["price"] * 0.03)  # fallback 3%
-
-    # 동적 변동성 기반 익절/손절가 설정 (ATR 활용)
-    target_price = best["price"] + (atr * 2.0)
-    stop_loss = best["price"] - (atr * 1.5)
-
+    atr = best.get("atr", best["price"] * 0.03)  
     is_kr = best["market"] == "KR"
     market_str = "한국 주식" if is_kr else "미국 주식"
     currency = "원" if is_kr else "$"
-
     base_amount = config.INVEST_AMOUNT_KRW if is_kr else config.INVEST_AMOUNT_USD
+    
+    # 신규 매입할 금액 및 수량
     investment_amount = base_amount * ratio
-
     quantity = investment_amount / best["price"]
 
-    format_price = f"{best['price']:,.0f}" if is_kr else f"{best['price']:,.2f}"
+    ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
+
+    # ---------------------------
+    # 중복 매수(물타기) 로직 검사
+    # ---------------------------
+    active_trades = db_client.get_active_trades()
+    existing_trade = next((t for t in active_trades if t["ticker"] == ticker_id and t["market"] in ("KR", "US")), None)
+
+    if existing_trade:
+        # 이미 보유 중인 경우 -> 추가 매수(물타기) 계산
+        old_qty = float(existing_trade.get("quantity", 0))
+        old_inv = float(existing_trade.get("investment_amount", 0))
+        
+        new_qty = old_qty + quantity
+        new_inv = old_inv + investment_amount
+        new_avg_price = new_inv / new_qty
+        
+        # 새로운 평단가 기준으로 목표가/손절가 재계산
+        target_price = new_avg_price + (atr * 2.0)
+        stop_loss = new_avg_price - (atr * 1.5)
+        
+        db_client.update_trade_add_position(
+            trade_id=existing_trade["id"],
+            new_quantity=new_qty,
+            new_investment=new_inv,
+            new_buy_price=new_avg_price,
+            new_target=target_price,
+            new_stop_loss=stop_loss
+        )
+        trade_type_msg = "🔥 [추가 매수 / 평단가 조절]"
+    else:
+        # 신규 매수
+        new_avg_price = best["price"]
+        target_price = best["price"] + (atr * 2.0)
+        stop_loss = best["price"] - (atr * 1.5)
+        
+        db_client.insert_trade(
+            market=best["market"],
+            ticker=ticker_id,
+            name=best["name"],
+            buy_price=best["price"],
+            target_price=target_price,
+            stop_loss=stop_loss,
+            investment_amount=investment_amount,
+            quantity=quantity,
+        )
+        trade_type_msg = "🌱 [신규 매수]"
+
+    format_price = f"{new_avg_price:,.0f}" if is_kr else f"{new_avg_price:,.2f}"
     format_target = f"{target_price:,.0f}" if is_kr else f"{target_price:,.2f}"
 
     reason = translate_to_beginner(
@@ -81,8 +110,8 @@ def run_stock_bot():
 
     msg = format_buy_recommendation(
         market_type="주식",
-        symbol=best["name"],
-        current_price=best["price"],
+        symbol=trade_type_msg + " " + best["name"],
+        current_price=new_avg_price,
         target_price=target_price,
         stop_loss=stop_loss,
         ai_comment=reason,
@@ -92,21 +121,6 @@ def run_stock_bot():
     )
 
     send_telegram_message(msg, bot_type="stock")
-
-    db_client.insert_trade(
-        market=best["market"],
-        ticker=(
-            best["name"].split("(")[-1].replace(")", "").strip()
-            if "(" in best["name"]
-            else best["name"]
-        ),
-        name=best["name"],
-        buy_price=best["price"],
-        target_price=target_price,
-        stop_loss=stop_loss,
-        investment_amount=investment_amount,
-        quantity=quantity,
-    )
 
 
 if __name__ == "__main__":

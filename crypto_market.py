@@ -89,6 +89,9 @@ def get_crypto_candidates():
                 "internal_reason": internal_reason,
                 "ratio": ratio,
                 "atr": float(atr),
+                "rsi": float(last["rsi"]),
+                "macd_hist": float(last["macd_hist"]),
+                "ema20": float(last["ema20"])
             }
         )
 

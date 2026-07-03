@@ -75,3 +75,69 @@ def update_trade_sold(trade_id, sell_price, reason):
                 t["sell_time"] = now
                 t["sell_reason"] = reason
         _save_mock(mock)
+
+def update_trade_add_position(trade_id, new_quantity, new_investment, new_buy_price, new_target, new_stop_loss):
+    """
+    물타기(추가 매수) 후 평단가 및 목표가/손절가를 재계산하여 기존 액티브 데이터 덮어쓰기
+    """
+    supabase = get_supabase()
+    update_data = {
+        "quantity": new_quantity,
+        "investment_amount": new_investment,
+        "buy_price": new_buy_price,
+        "target_price": new_target,
+        "stop_loss": new_stop_loss
+    }
+    if supabase:
+        supabase.table("trades").update(update_data).eq("id", trade_id).execute()
+    else:
+        mock = _load_mock()
+        for t in mock:
+            if t["id"] == trade_id:
+                t.update(update_data)
+        _save_mock(mock)
+
+def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
+    """
+    분할 매도: 기존 액티브 데이터의 수량과 금액을 깎고,
+    팔린 만큼의 수량/금액을 가진 새로운 'sold' 데이터를 생성하여 기록함.
+    """
+    supabase = get_supabase()
+    now = datetime.now().isoformat()
+    
+    old_qty = float(active_trade.get('quantity', 0))
+    old_inv = float(active_trade.get('investment_amount', 0))
+    
+    sold_qty = old_qty * sold_ratio
+    sold_inv = old_inv * sold_ratio
+    
+    remain_qty = old_qty - sold_qty
+    remain_inv = old_inv - sold_inv
+    
+    if supabase:
+        # 1. 기존 액티브 데이터 수량 감소
+        supabase.table("trades").update({
+            "quantity": remain_qty,
+            "investment_amount": remain_inv,
+        }).eq("id", active_trade['id']).execute()
+        
+        # 2. 매도 완료된 데이터 새로 삽입 (기록용)
+        sold_data = {
+            "market": active_trade["market"],
+            "ticker": active_trade["ticker"],
+            "name": active_trade["name"],
+            "buy_price": active_trade["buy_price"],
+            "target_price": active_trade["target_price"],
+            "stop_loss": active_trade["stop_loss"],
+            "investment_amount": sold_inv,
+            "quantity": sold_qty,
+            "status": "sold",
+            "buy_time": active_trade["buy_time"],
+            "sell_price": sell_price,
+            "sell_time": now,
+            "sell_reason": reason
+        }
+        supabase.table("trades").insert(sold_data).execute()
+    else:
+        # Mock logic
+        pass

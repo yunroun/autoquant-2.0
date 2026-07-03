@@ -1,5 +1,4 @@
 import time
-import schedule
 from datetime import datetime
 import db_client
 import crypto_market
@@ -12,6 +11,7 @@ def check_active_trades():
     active_trades = db_client.get_active_trades()
     
     if not active_trades:
+        print("감시할 액티브 포지션이 없습니다.")
         return
         
     for trade in active_trades:
@@ -32,50 +32,59 @@ def check_active_trades():
         if current_price == 0:
             continue
             
-        # 익절/손절 조건 검사
-        is_profit = current_price >= target_price
+        pnl = ((current_price - buy_price) / buy_price) * 100
+        currency = "원" if market == "KR" or market == "CRYPTO" else "$"
+        
+        # 1차 익절(50%) 조건: 현재가가 타겟가 도달 + 아직 분할매도를 안 한 상태
+        # (간단한 구분을 위해 타겟가가 매수가 대비 10% 미만 차이일 때 1차 익절로 간주)
+        is_first_profit = (current_price >= target_price) and (target_price < buy_price * 1.1)
+        
+        # 2차(전량) 익절 조건: 이미 1차 익절을 해서 타겟가가 많이 높아진 상태에서 도달
+        is_final_profit = (current_price >= target_price) and not is_first_profit
+        
         is_loss = current_price <= stop_loss
         
-        if is_profit or is_loss:
-            pnl = ((current_price - buy_price) / buy_price) * 100
-            reason = "익절 목표가 도달" if is_profit else "안전 손절가 도달"
-            
+        inv_amt = float(trade.get('investment_amount', 1000000))
+        qty = float(trade.get('quantity', inv_amt / buy_price))
+        
+        if is_first_profit:
+            reason = "1차 목표가 도달 (50% 분할 익절)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
-            db_client.update_trade_sold(trade_id, current_price, reason)
             
-            # DB에 investment_amount와 quantity가 없을 구버전 대비 예외처리
-            inv_amt = float(trade.get('investment_amount', 1000000))
-            qty = float(trade.get('quantity', inv_amt / buy_price))
-            currency = "원" if market == "KR" or market == "CRYPTO" else "$"
+            # 50% 매도 처리
+            db_client.update_trade_partial_sell(trade, current_price, reason, sold_ratio=0.5)
+            
+            # 남은 50% 물량에 대해 목표가(Target) 상향, 손절가(Stop)를 본전(Buy Price)으로 올려 트레일링 스탑 적용
+            new_target = current_price + (current_price - buy_price) * 1.5  # 목표가를 더 높임
+            new_stop_loss = buy_price  # 손절가를 본전으로 올려서 최소 무손실 보장
+            db_client.update_trade_add_position(trade_id, qty * 0.5, inv_amt * 0.5, buy_price, new_target, new_stop_loss)
             
             msg = telegram_ui.format_sell_notification(
                 market_type="코인" if market == "CRYPTO" else "주식",
-                symbol=name,
-                buy_price=buy_price,
-                sell_price=current_price,
-                investment_amount=inv_amt,
-                quantity=qty,
-                reason=reason,
-                is_profit=is_profit,
-                currency=currency
+                symbol=name, buy_price=buy_price, sell_price=current_price,
+                investment_amount=inv_amt * 0.5, quantity=qty * 0.5,
+                reason=reason + f"\n➡️ 남은 절반은 손절가를 본전({buy_price:,.0f})으로 올리고 홀딩합니다!",
+                is_profit=True, currency=currency
             )
+            telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
             
+        elif is_final_profit or is_loss:
+            reason = "최종 목표가 도달 (전량 익절)" if is_final_profit else "안전 손절가 도달 (전량 손절)"
+            print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
+            
+            # 전량 매도
+            db_client.update_trade_sold(trade_id, current_price, reason)
+            
+            msg = telegram_ui.format_sell_notification(
+                market_type="코인" if market == "CRYPTO" else "주식",
+                symbol=name, buy_price=buy_price, sell_price=current_price,
+                investment_amount=inv_amt, quantity=qty,
+                reason=reason, is_profit=pnl>0, currency=currency
+            )
             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
-def start_monitor():
-    print("====================================")
-    print("AutoQuant 2.0 24/7 실시간 엔진 가동 시작")
-    print("====================================")
-    
-    # 시작하자마자 1회 검사
-    check_active_trades()
-    
-    # 1분마다 감시
-    schedule.every(1).minutes.do(check_active_trades)
-    
-    while True:
-        schedule.run_pending()
-        time.sleep(1)
-
 if __name__ == "__main__":
-    start_monitor()
+    print("====================================")
+    print("AutoQuant 2.0 클라우드 매도 감시 봇 실행")
+    print("====================================")
+    check_active_trades()

@@ -1,29 +1,41 @@
 import config
 from google import genai
 
-def get_ai_score(ticker, price, technical_score, market_type):
+def get_ai_score(best_candidate, market_type):
     """
-    Gemini AI에게 종목 데이터를 전달하여 1~10점 사이의 AI 매력도 점수와 짧은 코멘트를 받아옵니다.
+    Gemini AI에게 종목의 기술적 지표(Raw Data)를 전달하여 1~10점 사이의 AI 매력도 점수와 짧은 코멘트를 받아옵니다.
     """
     if not config.GEMINI_API_KEY:
         return 0, "AI 엔진이 비활성화되어 있습니다."
         
+    ticker = best_candidate.get("name", "Unknown")
+    price = best_candidate.get("price", 0)
+    score = best_candidate.get("score", 0)
+    rsi = best_candidate.get("rsi", 50)
+    macd_hist = best_candidate.get("macd_hist", 0)
+    ema20 = best_candidate.get("ema20", 0)
+    atr = best_candidate.get("atr", 0)
+    
     prompt = f"""
     당신은 월스트리트의 전설적인 퀀트 투자자이자 최고 등급의 AI 트레이더입니다.
-    다음 종목의 현재 상태를 분석하고, 1점부터 10점 사이의 매수 매력도 점수를 매겨주세요.
+    다음 종목의 현재 상태 및 실제 차트 지표를 분석하고, 1점부터 10점 사이의 단기 매수 매력도 점수를 매겨주세요.
     
-    [종목 정보]
+    [종목 정보 및 실시간 차트 지표]
     - 시장: {market_type}
     - 종목명: {ticker}
     - 현재가: {price}
-    - 기술적 분석(알고리즘) 초기 점수: {technical_score}점 (높을수록 좋음)
+    - 퀀트 알고리즘 초기 점수: {score}점 (높을수록 좋음)
+    - RSI (상대강도지수): {rsi:.2f} (30 이하 과매도, 70 이상 과매수)
+    - MACD 히스토그램: {macd_hist:.4f} (양수면 상승 추세, 음수면 하락 추세)
+    - 20일 이동평균선(EMA20): {ema20:.2f}
+    - ATR (시장 변동성): {atr:.2f}
     
-    이 종목의 최근 글로벌 거시 경제 상황이나 일반적인 시장의 모멘텀을 고려하여,
-    이 종목이 단기적으로 상승할 가능성을 1~10점으로 평가하세요.
+    위의 날것의 차트 지표들과 최근 글로벌 거시 경제 상황, 시장 모멘텀을 모두 종합적으로 고려하여,
+    이 종목이 단기적으로 강하게 상승할 가능성을 1~10점으로 평가하세요.
     
     답변 형식은 반드시 아래와 같이 두 줄로 작성하세요:
     점수: [1~10 사이의 숫자만]
-    이유: [왜 그 점수를 주었는지 1문장으로 짧게 요약]
+    이유: [왜 그 점수를 주었는지 실제 지표(RSI, MACD 등)를 언급하며 1문장으로 짧고 전문적으로 요약]
     """
     
     try:

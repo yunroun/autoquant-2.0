@@ -92,7 +92,7 @@ def run_crypto_bot():
     format_price = f"{new_avg_price:,.0f}"
     format_target = f"{target_price:,.0f}"
 
-    reason = translate_to_beginner(
+    beginner_reason = translate_to_beginner(
         symbol=best["name"],
         current_price=format_price,
         target_price=format_target,
@@ -100,13 +100,15 @@ def run_crypto_bot():
         market_type="코인",
     )
 
+    combined_reason = f"🧐 전문가 의견:\n{ai_reason}\n\n🐣 초보자 요약:\n{beginner_reason}"
+
     msg = format_buy_recommendation(
         market_type="코인",
         symbol=trade_type_msg + " " + best["name"],
         current_price=new_avg_price,
         target_price=target_price,
         stop_loss=stop_loss,
-        ai_comment=reason,
+        ai_comment=combined_reason,
         investment_amount=investment_amount,
         quantity=quantity,
         currency="원",

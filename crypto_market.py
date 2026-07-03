@@ -1,0 +1,96 @@
+import requests
+import pandas as pd
+import time
+import config
+from technical_indicators import (
+    calculate_ema,
+    calculate_rsi,
+    calculate_macd,
+    calculate_atr,
+    evaluate_score,
+)
+
+
+def get_top_volume_coins():
+    url = f"{config.UPBIT_API_URL}/ticker"
+    market_url = f"{config.UPBIT_API_URL}/market/all"
+    res = requests.get(market_url)
+    if not res.ok:
+        return []
+    krw_markets = [m["market"] for m in res.json() if m["market"].startswith("KRW-")]
+
+    t_url = f"{config.UPBIT_API_URL}/ticker?markets={','.join(krw_markets)}"
+    t_res = requests.get(t_url)
+    if not t_res.ok:
+        return []
+
+    tickers = t_res.json()
+    tickers.sort(key=lambda x: x["acc_trade_price_24h"], reverse=True)
+    return [t["market"] for t in tickers[: config.MAX_CRYPTO_CANDIDATES]]
+
+
+def get_current_crypto_price(ticker):
+    if not ticker.startswith("KRW-"):
+        ticker = f"KRW-{ticker}"
+    url = f"{config.UPBIT_API_URL}/ticker?markets={ticker}"
+    res = requests.get(url)
+    if res.ok and len(res.json()) > 0:
+        return float(res.json()[0]["trade_price"])
+    return 0.0
+
+
+def get_crypto_candidates():
+    markets = get_top_volume_coins()
+    candidates = []
+
+    for market in markets:
+        time.sleep(0.1)  # Rate Limit 방지
+        url = f"{config.UPBIT_API_URL}/candles/days?market={market}&count={config.CRYPTO_CANDLE_COUNT}"
+        res = requests.get(url)
+        if not res.ok:
+            continue
+
+        data = res.json()
+        data.reverse()  # chronologically
+
+        df = pd.DataFrame(data)
+        if len(df) < 120:
+            continue
+
+        df["ema20"] = calculate_ema(df["trade_price"], 20)
+        df["ema50"] = calculate_ema(df["trade_price"], 50)
+        df["ema120"] = calculate_ema(df["trade_price"], 120)
+        df["rsi"] = calculate_rsi(df["trade_price"], 14)
+
+        macd, macd_signal, macd_hist = calculate_macd(df["trade_price"])
+        df["macd_hist"] = macd_hist
+        df["atr"] = calculate_atr(
+            df["high_price"], df["low_price"], df["trade_price"], 14
+        )
+
+        last = df.iloc[-1]
+
+        score, internal_reason, ratio, atr = evaluate_score(
+            last["trade_price"],
+            last["ema20"],
+            last["ema50"],
+            last["ema120"],
+            last["rsi"],
+            last["macd_hist"],
+            last["atr"],
+        )
+
+        candidates.append(
+            {
+                "market": market,
+                "name": market.split("-")[1],
+                "price": float(last["trade_price"]),
+                "score": score,
+                "internal_reason": internal_reason,
+                "ratio": ratio,
+                "atr": float(atr),
+            }
+        )
+
+    candidates.sort(key=lambda x: x["score"], reverse=True)
+    return candidates

@@ -1,0 +1,98 @@
+import yfinance as yf
+import pandas as pd
+import time
+import config
+from technical_indicators import (
+    calculate_ema,
+    calculate_rsi,
+    calculate_macd,
+    calculate_atr,
+    evaluate_score,
+)
+
+
+def fetch_stock_data(ticker):
+    try:
+        if ticker.isdigit():
+            yf_ticker = f"{ticker}.KS"
+        else:
+            yf_ticker = ticker
+
+        df = yf.download(yf_ticker, period="1y", interval="1d", progress=False)
+        if df.empty or len(df) < 120:
+            return None
+
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+
+        return df
+    except Exception as e:
+        print(f"Error fetching {ticker}: {e}")
+        return None
+
+
+def get_current_stock_price(ticker):
+    try:
+        if ticker.isdigit():
+            yf_ticker = f"{ticker}.KS"
+        else:
+            yf_ticker = ticker
+
+        t = yf.Ticker(yf_ticker)
+        df = t.history(period="1d")
+        if not df.empty:
+            return float(df["Close"].iloc[-1])
+        return 0.0
+    except Exception:
+        return 0.0
+
+
+def get_stock_candidates(market="US"):
+    ticker_dict = config.US_TICKERS if market == "US" else config.KR_TICKERS
+    candidates = []
+
+    for ticker, company_name in ticker_dict.items():
+        time.sleep(0.1)
+        df = fetch_stock_data(ticker)
+        if df is None:
+            continue
+
+        df["ema20"] = calculate_ema(df["Close"], 20)
+        df["ema50"] = calculate_ema(df["Close"], 50)
+        df["ema120"] = calculate_ema(df["Close"], 120)
+        df["rsi"] = calculate_rsi(df["Close"], 14)
+
+        macd, macd_signal, macd_hist = calculate_macd(df["Close"])
+        df["macd_hist"] = macd_hist
+
+        # Handle cases where High/Low might be missing for some reason
+        high = df["High"] if "High" in df.columns else df["Close"]
+        low = df["Low"] if "Low" in df.columns else df["Close"]
+        df["atr"] = calculate_atr(high, low, df["Close"], 14)
+
+        last = df.iloc[-1]
+
+        score, internal_reason, ratio, atr = evaluate_score(
+            last["Close"],
+            last["ema20"],
+            last["ema50"],
+            last["ema120"],
+            last["rsi"],
+            last["macd_hist"],
+            last["atr"],
+        )
+
+        candidates.append(
+            {
+                "market": market,
+                "name": f"{company_name} ({ticker})",
+                "price": float(last["Close"]),
+                "score": score,
+                "internal_reason": internal_reason,
+                "ratio": ratio,
+                "atr": float(atr),
+            }
+        )
+
+    candidates.sort(key=lambda x: x["score"], reverse=True)
+    return candidates

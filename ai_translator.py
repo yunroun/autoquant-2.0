@@ -32,9 +32,13 @@ def translate_to_beginner(symbol, current_price, target_price, reason_data, mark
     """
 
     try:
+        from google.genai import types
         response = client.models.generate_content(
             model='gemini-2.5-flash',
             contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.5,
+            )
         )
         return response.text.strip()
     except Exception as e:

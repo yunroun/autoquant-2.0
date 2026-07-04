@@ -40,9 +40,13 @@ def get_ai_score(best_candidate, market_type):
     
     try:
         client = genai.Client(api_key=config.GEMINI_API_KEY)
+        from google.genai import types
         response = client.models.generate_content(
             model='gemini-2.5-flash',
             contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.5,  # 0.0 (엄격) ~ 1.0 (창의적) 사이의 균형점
+            )
         )
         text = response.text.strip().split('\n')
         

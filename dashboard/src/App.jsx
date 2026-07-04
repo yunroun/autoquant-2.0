@@ -306,10 +306,11 @@ function App() {
     );
   };
 
-  const barData = soldTrades.slice(0, 10).map(t => {
+  const barData = soldTrades.slice(0, 10).map((t, index) => {
     const pnlValue = ((t.sell_price - t.buy_price) / t.buy_price) * 100
     const pnlPercent = pnlValue.toFixed(2)
     return {
+      uniqueId: `${t.ticker}-${t.id || index}`,
       name: t.ticker, 
       fullName: t.name,
       pnl: parseFloat(pnlPercent),
@@ -531,7 +532,7 @@ function App() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={barData} margin={{ top: 20, right: 10, left: -20, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <XAxis dataKey="uniqueId" tickFormatter={(val) => val.split('-')[0]} tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
                   <RechartsTooltip content={<CustomBarTooltip />} cursor={{ fill: 'rgba(255,255,255,0.05)' }} />
                   <Bar dataKey="pnl" radius={[4, 4, 4, 4]}>

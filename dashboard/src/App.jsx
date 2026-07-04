@@ -27,10 +27,15 @@ function App() {
     fetchBotData()
     fetchFearAndGreed()
 
-    const intervalId = setInterval(fetchBotData, 5000) // 5초마다 AI 로그, 셋팅 및 매매 내역 업데이트
+    const channel = supabase
+      .channel('schema-db-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trades' }, () => fetchTrades())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'bot_settings' }, () => fetchBotData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ai_logs' }, () => fetchBotData())
+      .subscribe()
 
     return () => {
-      clearInterval(intervalId)
+      supabase.removeChannel(channel)
     }
   }, [])
 
@@ -54,13 +59,11 @@ function App() {
 
   const fetchBotData = async () => {
     try {
-      const [logsRes, settingsRes] = await Promise.all([
-        fetch('http://localhost:8080/api/logs').catch(() => null),
-        fetch('http://localhost:8080/api/settings').catch(() => null)
-      ])
-      if (logsRes && logsRes.ok) setAiLogs(await logsRes.json())
-      if (settingsRes && settingsRes.ok) setBotSettings(await settingsRes.json())
-      fetchTrades()
+      const { data: logsData } = await supabase.from('ai_logs').select('*').order('timestamp', { ascending: false }).limit(50)
+      if (logsData) setAiLogs(logsData.reverse()) // Reverse to show oldest first if mapping from top, or keep as is
+
+      const { data: settingsData } = await supabase.from('bot_settings').select('*').eq('id', 1).single()
+      if (settingsData) setBotSettings({ global_pause: settingsData.global_pause, paused_tickers: settingsData.paused_tickers || [] })
     } catch (err) {
       console.error('Failed to fetch bot data:', err)
     }
@@ -80,15 +83,15 @@ function App() {
 
   const fetchTrades = async () => {
     try {
-      const [activeRes, historyRes] = await Promise.all([
-        fetch('http://localhost:8080/api/active_trades'),
-        fetch('http://localhost:8080/api/history')
-      ])
-      const activeData = await activeRes.json()
-      const historyData = await historyRes.json()
-      
-      const allTrades = [...activeData, ...historyData].sort((a, b) => new Date(b.buy_time) - new Date(a.buy_time))
-      setTrades(allTrades)
+      setLoading(true)
+      const { data, error } = await supabase
+        .from('trades')
+        .select('*')
+        .neq('status', 'pending_sell') // Hide pending sells to look like they vanished instantly
+        .order('buy_time', { ascending: false })
+
+      if (error) throw error
+      setTrades(data || [])
     } catch (err) {
       console.error('Error fetching trades:', err.message)
       setError(err.message)
@@ -99,34 +102,23 @@ function App() {
 
   // --- Handlers ---
   const toggleGlobalPause = async () => {
-    const newSettings = { ...botSettings, global_pause: !botSettings.global_pause }
-    setBotSettings(newSettings)
+    const newPause = !botSettings.global_pause
+    setBotSettings({ ...botSettings, global_pause: newPause })
     try {
-      await fetch('http://localhost:8080/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newSettings)
-      })
+      await supabase.from('bot_settings').update({ global_pause: newPause }).eq('id', 1)
     } catch (err) {
       console.error(err)
     }
   }
 
   const toggleTickerPause = async (ticker) => {
-    let newPaused = [...botSettings.paused_tickers]
-    if (newPaused.includes(ticker)) {
-      newPaused = newPaused.filter(t => t !== ticker)
-    } else {
-      newPaused.push(ticker)
-    }
-    const newSettings = { ...botSettings, paused_tickers: newPaused }
-    setBotSettings(newSettings)
+    let newTickers = [...(botSettings.paused_tickers || [])]
+    if (newTickers.includes(ticker)) newTickers = newTickers.filter(t => t !== ticker)
+    else newTickers.push(ticker)
+    
+    setBotSettings({ ...botSettings, paused_tickers: newTickers })
     try {
-      await fetch('http://localhost:8080/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newSettings)
-      })
+      await supabase.from('bot_settings').update({ paused_tickers: newTickers }).eq('id', 1)
     } catch (err) {
       console.error(err)
     }
@@ -135,14 +127,10 @@ function App() {
   const emergencySell = async (ticker) => {
     if(!window.confirm(`정말 [${ticker}] 종목을 즉시 시장가 매도하시겠습니까?`)) return;
     try {
-      await fetch('http://localhost:8080/api/emergency_sell', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticker })
-      })
-      alert('긴급 매도 명령이 전송되었습니다.')
-      fetchBotData()
-      fetchTrades() // Update the UI immediately
+      // Set status to pending_sell so Python bot picks it up
+      await supabase.from('trades').update({ status: 'pending_sell' }).eq('ticker', ticker).eq('status', 'active')
+      alert('긴급 매도 명령이 클라우드로 전송되었습니다. 봇이 확인 후 즉시 매도합니다.')
+      fetchTrades()
     } catch (err) {
       console.error(err)
       alert('매도 명령 전송 실패')

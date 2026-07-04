@@ -84,29 +84,7 @@ def get_ai_score(best_candidate, market_type):
         
         # [AI 로그 저장]
         logs_file = "ai_logs.json"
-        KST = timezone(timedelta(hours=9))
-        
-        logs = []
-        if os.path.exists(logs_file):
-            try:
-                with open(logs_file, "r", encoding="utf-8") as f:
-                    logs = json.load(f)
-            except:
-                pass
-        
-        # Keep recent 50 logs
-        logs.append({
-            "timestamp": datetime.now(KST).isoformat(),
-            "market": market_type,
-            "ticker": ticker,
-            "decision": f"매수 검토 (AI 점수: {score}점)",
-            "reasoning": reason_str
-        })
-        if len(logs) > 50:
-            logs = logs[-50:]
-            
-        with open(logs_file, "w", encoding="utf-8") as f:
-            json.dump(logs, f, ensure_ascii=False)
+        db_client.insert_ai_log(ticker, reason_str, score)
             
         return score, reason_str
         

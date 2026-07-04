@@ -14,16 +14,19 @@ def check_active_trades():
         print("감시할 액티브 포지션이 없습니다.")
         return
         
-    import json
-    import os
-    paused_tickers = []
-    if os.path.exists("bot_settings.json"):
-        try:
-            with open("bot_settings.json", "r", encoding="utf-8") as f:
-                settings = json.load(f)
-                paused_tickers = settings.get("paused_tickers", [])
-        except:
-            pass
+    settings = db_client.get_bot_settings()
+    paused_tickers = settings.get("paused_tickers", [])
+    
+    # 먼저 원격 긴급 매도(pending_sell) 명령이 있는지 확인하고 처리
+    pending_sells = db_client.get_pending_sells()
+    for trade in pending_sells:
+        ticker = trade['ticker']
+        market = trade['market']
+        print(f"[{ticker}] 긴급 매도 명령 수신! 즉시 시장가 매도 진행...")
+        current_price = crypto_market.get_current_crypto_price(ticker) if market == "CRYPTO" else stock_market.get_current_stock_price(ticker)
+        if current_price == 0:
+            current_price = float(trade['buy_price'])
+        db_client.update_trade_sold(trade['id'], current_price, "긴급 사용자 원격 매도 (Panic Sell)")
 
     for trade in active_trades:
         ticker = trade['ticker']

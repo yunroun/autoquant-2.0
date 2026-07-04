@@ -152,5 +152,37 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
         }
         supabase.table("trades").insert(sold_data).execute()
     else:
-        # Mock logic
-        pass
+        pass # mock logic omitted
+
+def get_pending_sells():
+    supabase = get_supabase()
+    if supabase:
+        response = supabase.table("trades").select("*").eq("status", "pending_sell").execute()
+        return response.data
+    return []
+
+def get_bot_settings():
+    supabase = get_supabase()
+    if supabase:
+        response = supabase.table("bot_settings").select("*").eq("id", 1).execute()
+        if response.data:
+            return response.data[0]
+    return {"global_pause": False, "paused_tickers": []}
+
+def insert_ai_log(ticker, message, score=None):
+    supabase = get_supabase()
+    if supabase:
+        supabase.table("ai_logs").insert({
+            "ticker": ticker,
+            "message": message,
+            "score": score,
+            "timestamp": datetime.now(KST).isoformat()
+        }).execute()
+
+def update_active_trade_current_price(trade_id, current_price):
+    supabase = get_supabase()
+    if supabase:
+        supabase.table("trades").update({
+            "current_price": current_price
+        }).eq("id", trade_id).execute()
+

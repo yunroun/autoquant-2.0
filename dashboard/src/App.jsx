@@ -148,7 +148,7 @@ function App() {
         alert('해당 종목의 활성 거래를 찾을 수 없습니다.')
         return
       }
-      const sellPrice = targetTrade.sell_price || targetTrade.current_price || targetTrade.buy_price
+      const sellPrice = targetTrade.current_price || targetTrade.buy_price
       const now = new Date().toISOString()
       
       // Directly mark as sold with sell_price and sell_time so it appears in charts immediately
@@ -241,7 +241,7 @@ function App() {
 
   const assetPieData = activeTrades.map(t => {
     const isUSD = t.market === 'US'
-    const currentPrice = t.sell_price || t.buy_price
+    const currentPrice = t.current_price || t.buy_price
     
     const initialInvestedKRW = isUSD ? (t.buy_price * t.quantity * exchangeRate) : (t.buy_price * t.quantity)
     const currentValueKRW = isUSD ? (currentPrice * t.quantity * exchangeRate) : (currentPrice * t.quantity)
@@ -420,11 +420,11 @@ function App() {
               aiLogs.map((log, i) => (
                 <div key={i} style={{ padding: '0.8rem', background: 'rgba(99, 102, 241, 0.05)', borderRadius: '8px', borderLeft: '3px solid var(--accent-primary)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <strong style={{ fontSize: '0.9rem' }}>{log.ticker} <span style={{ color: 'var(--text-muted)', fontWeight: 'normal', fontSize: '0.8rem' }}>({log.decision})</span></strong>
+                    <strong style={{ fontSize: '0.9rem' }}>{log.ticker} <span style={{ color: 'var(--text-muted)', fontWeight: 'normal', fontSize: '0.8rem' }}>({log.decision || (log.score >= 7 ? 'BUY' : log.score >= 4 ? 'HOLD' : 'SKIP')})</span></strong>
                     <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{formatDate(log.timestamp)}</span>
                   </div>
                   <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                    {log.reasoning}
+                    {log.reasoning || log.message || 'AI 분석 완료'}
                   </div>
                 </div>
               ))
@@ -575,8 +575,8 @@ function App() {
                   const assetColor = stringToColor(trade.ticker);
                   const isUSD = trade.market === 'US'
                   
-                  // Use sell_price as temporary current_price
-                  const currentPrice = trade.sell_price || trade.buy_price
+                  // Use current_price updated by bot monitor, fallback to buy_price
+                  const currentPrice = trade.current_price || trade.buy_price
                   const currentValueKRW = isUSD ? (currentPrice * trade.quantity * exchangeRate) : (currentPrice * trade.quantity)
                   
                   const pnl = ((currentPrice - trade.buy_price) / trade.buy_price) * 100

@@ -84,7 +84,8 @@ def get_ai_score(best_candidate, market_type):
         
         # [AI 로그 저장]
         logs_file = "ai_logs.json"
-        db_client.insert_ai_log(ticker, reason_str, score)
+        decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
+        db_client.insert_ai_log(ticker, reason_str, score, decision)
             
         return score, reason_str
         

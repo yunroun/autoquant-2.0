@@ -169,12 +169,14 @@ def get_bot_settings():
             return response.data[0]
     return {"global_pause": False, "paused_tickers": []}
 
-def insert_ai_log(ticker, message, score=None):
+def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS"):
     supabase = get_supabase()
     if supabase:
         supabase.table("ai_logs").insert({
             "ticker": ticker,
-            "message": message,
+            "message": reasoning,
+            "reasoning": reasoning,
+            "decision": decision,
             "score": score,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }).execute()

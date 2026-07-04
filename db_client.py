@@ -2,7 +2,9 @@ import config
 from supabase import create_client, Client
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+KST = timezone(timedelta(hours=9))
 
 # 로컬 임시 폴더 (키가 없을 때 모의 테스트용)
 MOCK_FILE = "history_mock.json"
@@ -34,7 +36,7 @@ def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, inves
         "investment_amount": investment_amount,
         "quantity": quantity,
         "status": "active",
-        "buy_time": datetime.now().isoformat()
+        "buy_time": datetime.now(KST).isoformat()
     }
     
     if supabase:
@@ -57,7 +59,7 @@ def get_active_trades():
 
 def update_trade_sold(trade_id, sell_price, reason):
     supabase = get_supabase()
-    now = datetime.now().isoformat()
+    now = datetime.now(KST).isoformat()
     
     if supabase:
         supabase.table("trades").update({
@@ -103,7 +105,7 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
     팔린 만큼의 수량/금액을 가진 새로운 'sold' 데이터를 생성하여 기록함.
     """
     supabase = get_supabase()
-    now = datetime.now().isoformat()
+    now = datetime.now(KST).isoformat()
     
     old_qty = float(active_trade.get('quantity', 0))
     old_inv = float(active_trade.get('investment_amount', 0))

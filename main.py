@@ -2,11 +2,8 @@ import threading
 import os
 from run_scheduler import start_scheduler
 from bot_monitor import start_monitor
-from flask import Flask, request, jsonify
+from flask import Flask
 from flask_cors import CORS
-import json
-import db_client
-from datetime import datetime, timezone, timedelta
 
 app = Flask(__name__)
 CORS(app)

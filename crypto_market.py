@@ -14,14 +14,18 @@ from technical_indicators import (
 def get_top_volume_coins():
     url = f"{config.UPBIT_API_URL}/ticker"
     market_url = f"{config.UPBIT_API_URL}/market/all"
-    res = requests.get(market_url)
-    if not res.ok:
-        return []
-    krw_markets = [m["market"] for m in res.json() if m["market"].startswith("KRW-")]
+    try:
+        res = requests.get(market_url, timeout=10)
+        if not res.ok:
+            return []
+        krw_markets = [m["market"] for m in res.json() if m["market"].startswith("KRW-")]
 
-    t_url = f"{config.UPBIT_API_URL}/ticker?markets={','.join(krw_markets)}"
-    t_res = requests.get(t_url)
-    if not t_res.ok:
+        t_url = f"{config.UPBIT_API_URL}/ticker?markets={','.join(krw_markets)}"
+        t_res = requests.get(t_url, timeout=10)
+        if not t_res.ok:
+            return []
+    except Exception as e:
+        print(f"[Crypto API Error] get_top_volume_coins failed: {e}")
         return []
 
     tickers = t_res.json()
@@ -32,10 +36,13 @@ def get_top_volume_coins():
 def get_current_crypto_price(ticker):
     if not ticker.startswith("KRW-"):
         ticker = f"KRW-{ticker}"
-    url = f"{config.UPBIT_API_URL}/ticker?markets={ticker}"
-    res = requests.get(url)
-    if res.ok and len(res.json()) > 0:
-        return float(res.json()[0]["trade_price"])
+    try:
+        url = f"{config.UPBIT_API_URL}/ticker?markets={ticker}"
+        res = requests.get(url, timeout=5)
+        if res.ok and len(res.json()) > 0:
+            return float(res.json()[0]["trade_price"])
+    except Exception as e:
+        print(f"[Crypto API Error] get_current_crypto_price failed for {ticker}: {e}")
     return 0.0
 
 
@@ -45,12 +52,16 @@ def get_crypto_candidates():
 
     for market in markets:
         time.sleep(0.1)  # Rate Limit 방지
-        url = f"{config.UPBIT_API_URL}/candles/days?market={market}&count={config.CRYPTO_CANDLE_COUNT}"
-        res = requests.get(url)
-        if not res.ok:
+        try:
+            url = f"{config.UPBIT_API_URL}/candles/days?market={market}&count={config.CRYPTO_CANDLE_COUNT}"
+            res = requests.get(url, timeout=10)
+            if not res.ok:
+                continue
+            data = res.json()
+        except Exception as e:
+            print(f"[Crypto API Error] get_crypto_candidates failed for {market}: {e}")
             continue
 
-        data = res.json()
         data.reverse()  # chronologically
 
         df = pd.DataFrame(data)

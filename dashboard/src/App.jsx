@@ -149,7 +149,9 @@ function App() {
         return
       }
       const sellPrice = targetTrade.sell_price || targetTrade.current_price || targetTrade.buy_price
-      const now = new Date().toISOString()
+      // KST 시간으로 저장 (UTC+9)
+      const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000)
+      const now = kstNow.toISOString().replace('Z', '+09:00')
       
       // Directly mark as sold with sell_price and sell_time so it appears in charts immediately
       await supabase.from('trades').update({ 
@@ -188,7 +190,9 @@ function App() {
   const formatDate = (dateString) => {
     if (!dateString) return '-'
     const d = new Date(dateString)
+    if (isNaN(d.getTime())) return '-'
     return new Intl.DateTimeFormat('ko-KR', { 
+      timeZone: 'Asia/Seoul',
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' 
     }).format(d)
   }
@@ -305,12 +309,13 @@ function App() {
   };
 
   const barData = soldTrades.slice(0, 10).map(t => {
-    const pnlPercent = (((t.sell_price - t.buy_price) / t.buy_price) * 100).toFixed(2)
+    const pnlValue = ((t.sell_price - t.buy_price) / t.buy_price) * 100
+    const pnlPercent = pnlValue.toFixed(2)
     return {
       name: t.ticker, 
       fullName: t.name,
       pnl: parseFloat(pnlPercent),
-      fill: pnlPercent > 0 ? '#10b981' : '#ef4444'
+      fill: pnlValue > 0 ? '#10b981' : pnlValue < 0 ? '#ef4444' : '#94a3b8'
     }
   }).reverse()
 

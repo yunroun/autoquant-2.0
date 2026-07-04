@@ -149,9 +149,7 @@ function App() {
         return
       }
       const sellPrice = targetTrade.sell_price || targetTrade.current_price || targetTrade.buy_price
-      // KST 시간으로 저장 (UTC+9)
-      const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000)
-      const now = kstNow.toISOString().replace('Z', '+09:00')
+      const now = new Date().toISOString()
       
       // Directly mark as sold with sell_price and sell_time so it appears in charts immediately
       await supabase.from('trades').update({ 

@@ -36,7 +36,7 @@ def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, inves
         "investment_amount": investment_amount,
         "quantity": quantity,
         "status": "active",
-        "buy_time": datetime.now(KST).isoformat()
+        "buy_time": datetime.now(timezone.utc).isoformat()
     }
     
     if supabase:
@@ -70,7 +70,7 @@ def get_sold_trades(limit=10):
 
 def update_trade_sold(trade_id, sell_price, reason):
     supabase = get_supabase()
-    now = datetime.now(KST).isoformat()
+    now = datetime.now(timezone.utc).isoformat()
     
     if supabase:
         supabase.table("trades").update({
@@ -116,7 +116,7 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
     팔린 만큼의 수량/금액을 가진 새로운 'sold' 데이터를 생성하여 기록함.
     """
     supabase = get_supabase()
-    now = datetime.now(KST).isoformat()
+    now = datetime.now(timezone.utc).isoformat()
     
     old_qty = float(active_trade.get('quantity', 0))
     old_inv = float(active_trade.get('investment_amount', 0))
@@ -176,7 +176,7 @@ def insert_ai_log(ticker, message, score=None):
             "ticker": ticker,
             "message": message,
             "score": score,
-            "timestamp": datetime.now(KST).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }).execute()
 
 def update_active_trade_current_price(trade_id, current_price):

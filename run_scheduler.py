@@ -3,12 +3,31 @@ import time
 from bot_crypto import run_crypto_bot
 from bot_stock import run_stock_bot
 
+import json
+import os
+
+def check_pause():
+    if os.path.exists("bot_settings.json"):
+        try:
+            with open("bot_settings.json", "r", encoding="utf-8") as f:
+                settings = json.load(f)
+                return settings.get("global_pause", False)
+        except:
+            pass
+    return False
+
 def job_crypto():
+    if check_pause():
+        print("Bot is globally paused. Skipping Crypto Bot.")
+        return
     print("Running Crypto Bot...")
     run_crypto_bot()
     print("Crypto Bot execution finished.")
 
 def job_stock():
+    if check_pause():
+        print("Bot is globally paused. Skipping Stock Bot.")
+        return
     print("Running Stock Bot...")
     run_stock_bot()
     print("Stock Bot execution finished.")

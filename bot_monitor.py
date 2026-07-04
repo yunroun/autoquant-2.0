@@ -14,7 +14,23 @@ def check_active_trades():
         print("감시할 액티브 포지션이 없습니다.")
         return
         
+    import json
+    import os
+    paused_tickers = []
+    if os.path.exists("bot_settings.json"):
+        try:
+            with open("bot_settings.json", "r", encoding="utf-8") as f:
+                settings = json.load(f)
+                paused_tickers = settings.get("paused_tickers", [])
+        except:
+            pass
+
     for trade in active_trades:
+        ticker = trade['ticker']
+        if ticker in paused_tickers:
+            print(f"[{ticker}] 일시정지 상태이므로 감시를 건너뜁니다.")
+            continue
+            
         market = trade['market']
         ticker = trade['ticker']
         buy_price = float(trade['buy_price'])
@@ -31,6 +47,9 @@ def check_active_trades():
                 
         if current_price == 0:
             continue
+            
+        # 대시보드 실시간 반영을 위해 DB에 현재가 기록
+        db_client.update_active_trade_current_price(trade_id, current_price)
             
         pnl = ((current_price - buy_price) / buy_price) * 100
         currency = "원" if market == "KR" or market == "CRYPTO" else "$"
@@ -83,8 +102,18 @@ def check_active_trades():
             )
             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
+def start_monitor():
+    import time
+    while True:
+        try:
+            check_active_trades()
+        except Exception as e:
+            print(f"Error in monitor: {e}")
+        time.sleep(300) # 5분마다 실행
+
 if __name__ == "__main__":
     print("====================================")
     print("AutoQuant 2.0 클라우드 매도 감시 봇 실행")
     print("====================================")
     check_active_trades()
+

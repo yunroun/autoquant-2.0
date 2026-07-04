@@ -57,6 +57,17 @@ def get_active_trades():
         mock = _load_mock()
         return [t for t in mock if t["status"] == "active"]
 
+def get_sold_trades(limit=10):
+    supabase = get_supabase()
+    if supabase:
+        response = supabase.table("trades").select("*").eq("status", "sold").order("sell_time", desc=True).limit(limit).execute()
+        return response.data
+    else:
+        mock = _load_mock()
+        sold = [t for t in mock if t["status"] == "sold"]
+        sold.sort(key=lambda x: x.get("sell_time", ""), reverse=True)
+        return sold[:limit]
+
 def update_trade_sold(trade_id, sell_price, reason):
     supabase = get_supabase()
     now = datetime.now(KST).isoformat()

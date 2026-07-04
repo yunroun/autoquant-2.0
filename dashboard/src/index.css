@@ -124,10 +124,13 @@ body {
 }
 
 .stat-value {
-  font-size: 3rem;
+  font-size: 2.2rem;
   font-weight: 700;
   margin: 0.5rem 0;
   color: var(--text-primary);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
 }
 
 .stat-subtitle {

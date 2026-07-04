@@ -1,39 +1,94 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { supabase } from './lib/supabase'
-import { Activity, TrendingUp, TrendingDown, Clock, Briefcase, PieChart as PieChartIcon, BarChart2 } from 'lucide-react'
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
+import { Activity, TrendingUp, TrendingDown, Clock, Briefcase, PieChart as PieChartIcon, BarChart2, DollarSign, ChevronLeft, ChevronRight, Brain, AlertTriangle, Power, PauseCircle, PlayCircle, ShieldAlert } from 'lucide-react'
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts'
 
 function App() {
   const [trades, setTrades] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  
+  const [currentPage, setCurrentPage] = useState(1)
+  const itemsPerPage = 10
+  
+  const [exchangeRate, setExchangeRate] = useState(1350) 
+  const [initialBudget] = useState(10000000)
+
+  // New states for Ideas 1, 2, 3
+  const [aiLogs, setAiLogs] = useState([])
+  const [botSettings, setBotSettings] = useState({ global_pause: false, paused_tickers: [] })
+  const [fng, setFng] = useState(null) // Fear and Greed
+
+  const logsEndRef = useRef(null)
 
   useEffect(() => {
     fetchTrades()
+    fetchExchangeRate()
+    fetchBotData()
+    fetchFearAndGreed()
 
-    // Optionally set up real-time subscription here
-    const channel = supabase
-      .channel('schema-db-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'trades' }, payload => {
-        console.log('Change received!', payload)
-        fetchTrades()
-      })
-      .subscribe()
+    const intervalId = setInterval(fetchBotData, 5000) // 5초마다 AI 로그, 셋팅 및 매매 내역 업데이트
 
     return () => {
-      supabase.removeChannel(channel)
+      clearInterval(intervalId)
     }
   }, [])
 
+  useEffect(() => {
+    if (logsEndRef.current && logsEndRef.current.parentNode) {
+      logsEndRef.current.parentNode.scrollTop = logsEndRef.current.parentNode.scrollHeight
+    }
+  }, [aiLogs])
+
+  const fetchExchangeRate = async () => {
+    try {
+      const res = await fetch('https://open.er-api.com/v6/latest/USD')
+      const data = await res.json()
+      if (data && data.rates && data.rates.KRW) {
+        setExchangeRate(data.rates.KRW)
+      }
+    } catch (err) {
+      console.error("Exchange rate fetch error:", err)
+    }
+  }
+
+  const fetchBotData = async () => {
+    try {
+      const [logsRes, settingsRes] = await Promise.all([
+        fetch('http://localhost:8080/api/logs').catch(() => null),
+        fetch('http://localhost:8080/api/settings').catch(() => null)
+      ])
+      if (logsRes && logsRes.ok) setAiLogs(await logsRes.json())
+      if (settingsRes && settingsRes.ok) setBotSettings(await settingsRes.json())
+      fetchTrades()
+    } catch (err) {
+      console.error('Failed to fetch bot data:', err)
+    }
+  }
+
+  const fetchFearAndGreed = async () => {
+    try {
+      const res = await fetch('https://api.alternative.me/fng/')
+      const data = await res.json()
+      if (data && data.data && data.data[0]) {
+        setFng(data.data[0])
+      }
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
   const fetchTrades = async () => {
     try {
-      const { data, error } = await supabase
-        .from('trades')
-        .select('*')
-        .order('buy_time', { ascending: false })
-
-      if (error) throw error
-      setTrades(data || [])
+      const [activeRes, historyRes] = await Promise.all([
+        fetch('http://localhost:8080/api/active_trades'),
+        fetch('http://localhost:8080/api/history')
+      ])
+      const activeData = await activeRes.json()
+      const historyData = await historyRes.json()
+      
+      const allTrades = [...activeData, ...historyData].sort((a, b) => new Date(b.buy_time) - new Date(a.buy_time))
+      setTrades(allTrades)
     } catch (err) {
       console.error('Error fetching trades:', err.message)
       setError(err.message)
@@ -42,6 +97,85 @@ function App() {
     }
   }
 
+  // --- Handlers ---
+  const toggleGlobalPause = async () => {
+    const newSettings = { ...botSettings, global_pause: !botSettings.global_pause }
+    setBotSettings(newSettings)
+    try {
+      await fetch('http://localhost:8080/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newSettings)
+      })
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  const toggleTickerPause = async (ticker) => {
+    let newPaused = [...botSettings.paused_tickers]
+    if (newPaused.includes(ticker)) {
+      newPaused = newPaused.filter(t => t !== ticker)
+    } else {
+      newPaused.push(ticker)
+    }
+    const newSettings = { ...botSettings, paused_tickers: newPaused }
+    setBotSettings(newSettings)
+    try {
+      await fetch('http://localhost:8080/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newSettings)
+      })
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  const emergencySell = async (ticker) => {
+    if(!window.confirm(`정말 [${ticker}] 종목을 즉시 시장가 매도하시겠습니까?`)) return;
+    try {
+      await fetch('http://localhost:8080/api/emergency_sell', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticker })
+      })
+      alert('긴급 매도 명령이 전송되었습니다.')
+      fetchBotData()
+      fetchTrades() // Update the UI immediately
+    } catch (err) {
+      console.error(err)
+      alert('매도 명령 전송 실패')
+    }
+  }
+
+  // --- Helpers ---
+  const stringToColor = (str) => {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        hash = str.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    const hue = Math.abs(hash) % 360;
+    return `hsl(${hue}, 80%, 65%)`; 
+  }
+
+  const formatCurrency = (val, market) => {
+    if (val === null || val === undefined) return '-'
+    if (market === 'US' || market === 'USD') {
+      return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val)
+    }
+    return new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW' }).format(val)
+  }
+
+  const formatDate = (dateString) => {
+    if (!dateString) return '-'
+    const d = new Date(dateString)
+    return new Intl.DateTimeFormat('ko-KR', { 
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' 
+    }).format(d)
+  }
+
+  // --- Loading / Error ---
   if (loading) {
     return (
       <div className="loading-spinner">
@@ -57,58 +191,80 @@ function App() {
         <div className="glass-card" style={{ border: '1px solid var(--danger)' }}>
           <h2 className="text-danger" style={{ marginBottom: '1rem' }}>연결 실패 (Connection Failed)</h2>
           <p>{error}</p>
-          <p className="stat-subtitle" style={{ marginTop: '1rem' }}>
-            Supabase 설정이 올바른지 확인해 주세요.
-          </p>
         </div>
       </div>
     )
   }
 
-  // Calculate Metrics
+  // --- Calculations ---
   const activeTrades = trades.filter(t => t.status === 'active')
-  const soldTrades = trades.filter(t => t.status === 'sold')
+  const soldTrades = trades
+    .filter(t => t.status === 'sold')
+    .sort((a, b) => new Date(b.sell_time || b.buy_time) - new Date(a.sell_time || a.buy_time))
   
   const winTrades = soldTrades.filter(t => t.sell_price > t.buy_price)
   const lossTrades = soldTrades.filter(t => t.sell_price <= t.buy_price)
-  const winRate = soldTrades.length > 0 
-    ? ((winTrades.length / soldTrades.length) * 100).toFixed(1) 
-    : 0
+  const winRate = soldTrades.length > 0 ? ((winTrades.length / soldTrades.length) * 100).toFixed(1) : 0
 
-  const formatCurrency = (val, market) => {
-    if (val === null || val === undefined) return '-'
-    if (market === 'US') {
-      return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(val)
+  let realizedPnL_KRW = 0
+  soldTrades.forEach(t => {
+    const pnl = (t.sell_price - t.buy_price) * t.quantity
+    if (t.market === 'US') {
+      realizedPnL_KRW += (pnl * exchangeRate)
+    } else {
+      realizedPnL_KRW += pnl
     }
-    return new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW' }).format(val)
-  }
+  })
 
-  const formatDate = (dateString) => {
-    if (!dateString) return '-'
-    const d = new Date(dateString)
-    return new Intl.DateTimeFormat('ko-KR', { 
-      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' 
-    }).format(d)
-  }
+  let totalInvestedKRW = 0
+  let totalCurrentValueKRW = 0
 
-  // Chart Data Preparation
-  const cryptoCount = activeTrades.filter(t => t.market === 'CRYPTO').length
-  const usCount = activeTrades.filter(t => t.market === 'US').length
-  const krCount = activeTrades.filter(t => t.market === 'KR').length
-  
-  const pieData = [
-    { name: '암호화폐', value: cryptoCount, color: '#f59e0b' },
-    { name: '미국 주식', value: usCount, color: '#6366f1' },
-    { name: '한국 주식', value: krCount, color: '#10b981' },
-  ].filter(d => d.value > 0) // Only show non-zero
-  
-  // Custom Tooltip for PieChart
+  const assetPieData = activeTrades.map(t => {
+    const isUSD = t.market === 'US'
+    const currentPrice = t.sell_price || t.buy_price
+    
+    const initialInvestedKRW = isUSD ? (t.buy_price * t.quantity * exchangeRate) : (t.buy_price * t.quantity)
+    const currentValueKRW = isUSD ? (currentPrice * t.quantity * exchangeRate) : (currentPrice * t.quantity)
+    
+    totalInvestedKRW += initialInvestedKRW
+    totalCurrentValueKRW += currentValueKRW
+
+    return {
+      name: t.ticker,
+      fullName: t.name,
+      value: currentValueKRW, 
+      color: stringToColor(t.ticker),
+      market: t.market
+    }
+  })
+
+  const remainingCash = Math.max(0, initialBudget + realizedPnL_KRW - totalInvestedKRW)
+  const actualTotalAssets = remainingCash + totalCurrentValueKRW
+
+  assetPieData.push({
+    name: 'CASH',
+    fullName: '보유 현금 (예수금)',
+    value: remainingCash,
+    color: '#94a3b8', 
+    market: 'KRW'
+  })
+
+  assetPieData.sort((a, b) => b.value - a.value)
+
   const CustomPieTooltip = ({ active, payload }) => {
     if (active && payload && payload.length) {
+      const data = payload[0].payload
+      const percent = ((data.value / actualTotalAssets) * 100).toFixed(1)
       return (
         <div className="glass-card" style={{ padding: '0.5rem 1rem', borderRadius: '8px' }}>
-          <p style={{ color: payload[0].payload.color, fontWeight: 'bold', margin: 0 }}>
-            {payload[0].name}: {payload[0].value} 종목
+          <p style={{ color: data.color, fontWeight: 'bold', margin: '0 0 4px 0' }}>
+            {data.fullName}
+          </p>
+          <p style={{ margin: 0, color: 'var(--text-primary)' }}>
+            비중: {percent}%
+          </p>
+          <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+            가치: {formatCurrency(data.value, 'KR')}
           </p>
         </div>
       );
@@ -116,23 +272,37 @@ function App() {
     return null;
   };
 
+  const renderCustomizedLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent, index, name }) => {
+    if(percent < 0.05) return null; 
+    const RADIAN = Math.PI / 180;
+    const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
+    const x = cx + radius * Math.cos(-midAngle * RADIAN);
+    const y = cy + radius * Math.sin(-midAngle * RADIAN);
+  
+    return (
+      <text x={x} y={y} fill="white" textAnchor="middle" dominantBaseline="central" style={{ fontSize: '11px', fontWeight: 'bold', textShadow: '0px 1px 3px rgba(0,0,0,0.8)' }}>
+        {name}
+      </text>
+    );
+  };
+
   const barData = soldTrades.slice(0, 10).map(t => {
-    const isCrypto = t.market === 'CRYPTO'
-    // Simplified PnL logic for visualization (percentage)
     const pnlPercent = (((t.sell_price - t.buy_price) / t.buy_price) * 100).toFixed(2)
     return {
-      name: t.name,
+      name: t.ticker, 
+      fullName: t.name,
       pnl: parseFloat(pnlPercent),
-      fill: pnlPercent > 0 ? '#10b981' : '#ef4444' // Green for win, Red for loss
+      fill: pnlPercent > 0 ? '#10b981' : '#ef4444'
     }
-  }).reverse() // Chronological order (left to right)
+  }).reverse()
 
   const CustomBarTooltip = ({ active, payload, label }) => {
     if (active && payload && payload.length) {
       const val = payload[0].value;
+      const data = payload[0].payload;
       return (
         <div className="glass-card" style={{ padding: '0.5rem 1rem', borderRadius: '8px' }}>
-          <p style={{ fontWeight: 'bold', margin: 0, color: 'var(--text-primary)' }}>{label}</p>
+          <p style={{ fontWeight: 'bold', margin: 0, color: 'var(--text-primary)' }}>{data.fullName}</p>
           <p style={{ color: val > 0 ? 'var(--success)' : 'var(--danger)', margin: 0 }}>
             수익률: {val > 0 ? '+' : ''}{val}%
           </p>
@@ -142,6 +312,25 @@ function App() {
     return null;
   };
 
+  const totalPages = Math.ceil(soldTrades.length / itemsPerPage)
+  const paginatedSoldTrades = soldTrades.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  )
+
+  const handlePrevPage = () => {
+    if (currentPage > 1) setCurrentPage(p => p - 1)
+  }
+  const handleNextPage = () => {
+    if (currentPage < totalPages) setCurrentPage(p => p + 1)
+  }
+
+  // Portfolio Risk logic
+  const cryptoRatio = (totalCurrentValueKRW / actualTotalAssets) * 100 // Approximation, should be crypto specific but for demo we assume high investment is high risk
+  const riskStatus = cryptoRatio > 60 ? { text: '경고 (위험 자산 편중)', color: 'var(--danger)' } 
+                   : cryptoRatio > 30 ? { text: '보통', color: 'var(--warning)' }
+                   : { text: '안정 (현금 확보됨)', color: 'var(--success)' };
+
   return (
     <div className="container">
       <header className="dashboard-header">
@@ -149,38 +338,123 @@ function App() {
           <h1>AutoQuant 2.0</h1>
           <p>차세대 자율 주행 퀀트 터미널</p>
         </div>
-        <div className="status-indicator">
-          <span className="badge badge-active" style={{ fontSize: '0.85rem' }}>
-            <span style={{ display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: 'var(--success)', marginRight: '6px' }}></span>
-            엔진 온라인
-          </span>
+        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button 
+            onClick={toggleGlobalPause}
+            style={{ 
+              display: 'flex', alignItems: 'center', gap: '6px', 
+              padding: '0.5rem 1rem', borderRadius: '2rem', 
+              fontWeight: 'bold', cursor: 'pointer',
+              background: botSettings.global_pause ? 'var(--danger-glow)' : 'var(--success-glow)',
+              color: botSettings.global_pause ? 'var(--danger)' : 'var(--success)',
+              border: `1px solid ${botSettings.global_pause ? 'var(--danger)' : 'var(--success)'}`
+            }}
+          >
+            <Power size={18} />
+            {botSettings.global_pause ? '봇 가동 중지됨 (Paused)' : '엔진 정상 가동중 (Active)'}
+          </button>
+          <div className="glass-card" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem' }}>
+            <DollarSign size={16} className="text-success" />
+            <span style={{ color: 'var(--text-secondary)' }}>실시간 환율:</span>
+            <strong style={{ color: 'var(--text-primary)' }}>{formatCurrency(exchangeRate, 'KR')}/$</strong>
+          </div>
         </div>
       </header>
+
+      {/* Control & Insights Grid */}
+      <div className="stats-grid" style={{ marginBottom: '1.5rem' }}>
+        
+        {/* Market Sentiment Panel */}
+        <div className="glass-card stat-card" style={{ flex: 1, minHeight: '150px' }}>
+          <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--warning)' }}>
+            <AlertTriangle size={16} /> 시장 심리 및 리스크 (Risk Index)
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem' }}>
+            <div>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Fear & Greed Index</div>
+              {fng ? (
+                <div style={{ fontSize: '1.8rem', fontWeight: 'bold', color: parseInt(fng.value) > 50 ? 'var(--success)' : 'var(--danger)' }}>
+                  {fng.value} <span style={{ fontSize: '1rem' }}>({fng.value_classification})</span>
+                </div>
+              ) : <div style={{ fontSize: '1.5rem' }}>Loading...</div>}
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>포트폴리오 리스크</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: riskStatus.color }}>
+                {riskStatus.text}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* AI Logs Feed Panel */}
+        <div className="glass-card stat-card" style={{ flex: 2, minHeight: '150px', maxHeight: '180px', overflowY: 'auto' }}>
+          <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-primary)', position: 'sticky', top: 0, backgroundColor: 'var(--bg-primary)', paddingBottom: '0.5rem', zIndex: 1 }}>
+            <Brain size={16} /> AI 라이브 인사이트 (Live Insights)
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginTop: '0.5rem' }}>
+            {aiLogs.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>AI의 최근 판단 기록이 없습니다.</div>
+            ) : (
+              aiLogs.map((log, i) => (
+                <div key={i} style={{ padding: '0.8rem', background: 'rgba(99, 102, 241, 0.05)', borderRadius: '8px', borderLeft: '3px solid var(--accent-primary)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <strong style={{ fontSize: '0.9rem' }}>{log.ticker} <span style={{ color: 'var(--text-muted)', fontWeight: 'normal', fontSize: '0.8rem' }}>({log.decision})</span></strong>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{formatDate(log.timestamp)}</span>
+                  </div>
+                  <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                    {log.reasoning}
+                  </div>
+                </div>
+              ))
+            )}
+            <div ref={logsEndRef} />
+          </div>
+        </div>
+      </div>
 
       {/* Metrics Grid */}
       <div className="stats-grid">
         <div className="glass-card stat-card">
           <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Briefcase size={16} /> 현재 보유 종목
+            <Briefcase size={16} /> 총 자산 (Total Asset)
           </div>
-          <div className="stat-value text-accent">{activeTrades.length}</div>
-          <div className="stat-subtitle">포트폴리오 운용 중</div>
+          <div className="stat-value text-accent">
+            {formatCurrency(actualTotalAssets, 'KR')}
+            <span style={{ fontSize: '1rem', color: (totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) >= 0 ? 'var(--success)' : 'var(--danger)', marginLeft: '10px' }}>
+              ({(totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) >= 0 ? '+' : ''}
+              {(((totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) / initialBudget) * 100).toFixed(2)}%)
+            </span>
+          </div>
+          <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
+            <span>보유 가치: {formatCurrency(totalCurrentValueKRW, 'KR')}</span>
+            <span>현금: {formatCurrency(remainingCash, 'KR')}</span>
+          </div>
         </div>
 
         <div className="glass-card stat-card">
           <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <TrendingUp size={16} /> 누적 승률
+            <TrendingUp size={16} /> 누적 승률 / 실현 손익
           </div>
-          <div className="stat-value text-success">{winRate}%</div>
-          <div className="stat-subtitle">{winTrades.length} 승 / {lossTrades.length} 패</div>
+          <div className="stat-value text-success">
+            {winRate}%
+          </div>
+          <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
+            <span>{winTrades.length} 승 / {lossTrades.length} 패</span>
+            <span style={{ color: realizedPnL_KRW >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+              {realizedPnL_KRW >= 0 ? '+' : ''}{formatCurrency(realizedPnL_KRW, 'KR')}
+            </span>
+          </div>
         </div>
 
         <div className="glass-card stat-card">
           <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Activity size={16} /> 총 매매 횟수
           </div>
-          <div className="stat-value">{trades.length}</div>
-          <div className="stat-subtitle">AI 엔진 전체 실행 건수</div>
+          <div className="stat-value">{soldTrades.length + activeTrades.length}</div>
+          <div className="stat-subtitle" style={{ marginTop: '8px' }}>
+            AI 엔진 전체 실행 건수
+          </div>
         </div>
       </div>
 
@@ -189,54 +463,56 @@ function App() {
         {/* Pie Chart */}
         <div className="glass-card stat-card" style={{ padding: '1.5rem', minHeight: '300px' }}>
           <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem', color: 'var(--text-secondary)', fontSize: '1.1rem' }}>
-            <PieChartIcon size={20} /> 자산 비중 (Asset Distribution)
+            <PieChartIcon size={20} /> 실시간 자산 비중 (Live Distribution)
           </h3>
-          {pieData.length === 0 ? (
-            <div className="empty-state" style={{ height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              보유 중인 자산이 없습니다.
-            </div>
-          ) : (
-            <div style={{ height: '250px', width: '100%' }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={60}
-                    outerRadius={80}
-                    paddingAngle={5}
-                    dataKey="value"
-                    stroke="none"
-                  >
-                    {pieData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip content={<CustomPieTooltip />} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <div style={{ height: '300px', width: '100%' }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={assetPieData}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={60}
+                  outerRadius={100}
+                  paddingAngle={2}
+                  dataKey="value"
+                  stroke="none"
+                  labelLine={false}
+                  label={renderCustomizedLabel}
+                >
+                  {assetPieData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={entry.color} />
+                  ))}
+                </Pie>
+                <RechartsTooltip content={<CustomPieTooltip />} />
+                <Legend 
+                  layout="horizontal" 
+                  verticalAlign="bottom" 
+                  align="center"
+                  wrapperStyle={{ fontSize: '12px', paddingTop: '10px' }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
         </div>
 
         {/* Bar Chart */}
         <div className="glass-card stat-card" style={{ padding: '1.5rem', minHeight: '300px' }}>
           <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1rem', color: 'var(--text-secondary)', fontSize: '1.1rem' }}>
-            <BarChart2 size={20} /> 최근 매매 수익률 (%)
+            <BarChart2 size={20} /> 최근 10개 매매 수익률 (%)
           </h3>
           {barData.length === 0 ? (
             <div className="empty-state" style={{ height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               완료된 매매 내역이 없습니다.
             </div>
           ) : (
-            <div style={{ height: '250px', width: '100%' }}>
+            <div style={{ height: '300px', width: '100%' }}>
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={barData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <BarChart data={barData} margin={{ top: 20, right: 10, left: -20, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fill: 'var(--text-muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
-                  <Tooltip content={<CustomBarTooltip />} cursor={{ fill: 'rgba(255,255,255,0.05)' }} />
+                  <XAxis dataKey="name" tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: 'var(--text-muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <RechartsTooltip content={<CustomBarTooltip />} cursor={{ fill: 'rgba(255,255,255,0.05)' }} />
                   <Bar dataKey="pnl" radius={[4, 4, 4, 4]}>
                     {barData.map((entry, index) => (
                       <Cell key={`cell-${index}`} fill={entry.fill} />
@@ -253,7 +529,7 @@ function App() {
       <section className="table-section glass-card">
         <div className="section-header">
           <h2 className="section-title">
-            <Activity size={24} className="text-accent" /> 현재 보유 종목
+            <Activity size={24} className="text-accent" /> 현재 보유 종목 (Live)
           </h2>
         </div>
         <div className="table-container">
@@ -265,33 +541,73 @@ function App() {
                 <tr>
                   <th>자산 (Asset)</th>
                   <th>매수 단가 (Buy)</th>
+                  <th>현재가 (Current)</th>
+                  <th>수익률 (PnL)</th>
                   <th>목표가 (Target)</th>
                   <th>손절가 (Stop)</th>
-                  <th>매수 시간 (Time)</th>
-                  <th>투자 금액 (Amount)</th>
+                  <th>가치 (Value)</th>
+                  <th>원격 제어 (Control)</th>
                 </tr>
               </thead>
               <tbody>
-                {activeTrades.map(trade => (
-                  <tr key={trade.id}>
-                    <td>
-                      <div className="market-icon">
-                        <span className={`badge ${trade.market === 'CRYPTO' ? 'badge-crypto' : 'badge-stock'}`}>
-                          {trade.market}
-                        </span>
-                        <div>
-                          <div className="market-symbol">{trade.ticker}</div>
-                          <div className="market-name">{trade.name}</div>
+                {activeTrades.map(trade => {
+                  const assetColor = stringToColor(trade.ticker);
+                  const isUSD = trade.market === 'US'
+                  
+                  // Use sell_price as temporary current_price
+                  const currentPrice = trade.sell_price || trade.buy_price
+                  const currentValueKRW = isUSD ? (currentPrice * trade.quantity * exchangeRate) : (currentPrice * trade.quantity)
+                  
+                  const pnl = ((currentPrice - trade.buy_price) / trade.buy_price) * 100
+                  const isWin = pnl > 0
+
+                  const isPaused = botSettings.paused_tickers && botSettings.paused_tickers.includes(trade.ticker)
+
+                  return (
+                    <tr key={trade.id} style={{ opacity: isPaused ? 0.6 : 1, transition: 'opacity 0.3s' }}>
+                      <td>
+                        <div className="market-icon" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <div style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: assetColor, boxShadow: `0 0 8px ${assetColor}80` }}></div>
+                          <span className={`badge ${trade.market === 'CRYPTO' ? 'badge-crypto' : 'badge-stock'}`}>
+                            {trade.market}
+                          </span>
+                          <div>
+                            <div className="market-symbol">{trade.ticker}</div>
+                            <div className="market-name">{trade.name}</div>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td style={{ fontWeight: 600 }}>{formatCurrency(trade.buy_price, trade.market)}</td>
-                    <td className="text-success">{formatCurrency(trade.target_price, trade.market)}</td>
-                    <td className="text-danger">{formatCurrency(trade.stop_loss, trade.market)}</td>
-                    <td className="stat-subtitle">{formatDate(trade.buy_time)}</td>
-                    <td>{formatCurrency(trade.investment_amount, trade.market)}</td>
-                  </tr>
-                ))}
+                      </td>
+                      <td style={{ color: 'var(--text-secondary)' }}>{formatCurrency(trade.buy_price, trade.market)}</td>
+                      <td style={{ fontWeight: 600 }}>{formatCurrency(currentPrice, trade.market)}</td>
+                      <td>
+                        <span style={{ color: isWin ? 'var(--success)' : pnl < 0 ? 'var(--danger)' : 'var(--text-primary)', fontWeight: 'bold' }}>
+                          {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
+                        </span>
+                      </td>
+                      <td className="text-success" style={{ fontSize: '0.9rem' }}>{formatCurrency(trade.target_price, trade.market)}</td>
+                      <td className="text-danger" style={{ fontSize: '0.9rem' }}>{formatCurrency(trade.stop_loss, trade.market)}</td>
+                      <td>{formatCurrency(currentValueKRW, 'KR')}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button 
+                            onClick={() => toggleTickerPause(trade.ticker)}
+                            title={isPaused ? "감시 재개" : "익절/손절 감시 일시정지"}
+                            style={{ background: 'transparent', border: '1px solid var(--warning)', color: 'var(--warning)', borderRadius: '6px', padding: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                          >
+                            {isPaused ? <PlayCircle size={18} /> : <PauseCircle size={18} />}
+                          </button>
+                          <button 
+                            onClick={() => emergencySell(trade.ticker)}
+                            title="즉시 시장가 매도"
+                            style={{ background: 'var(--danger-glow)', border: '1px solid var(--danger)', color: 'var(--danger)', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.8rem', fontWeight: 'bold' }}
+                          >
+                            <ShieldAlert size={16} /> 매도
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           )}
@@ -309,55 +625,86 @@ function App() {
           {soldTrades.length === 0 ? (
             <div className="empty-state">완료된 매매 내역이 없습니다.</div>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>자산 (Asset)</th>
-                  <th>매수 / 매도 단가</th>
-                  <th>수익률 (PnL)</th>
-                  <th>매도 사유 (Reason)</th>
-                  <th>매도 시간 (Time)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {soldTrades.map(trade => {
-                  const pnl = ((trade.sell_price - trade.buy_price) / trade.buy_price) * 100
-                  const isWin = pnl > 0
-                  
-                  return (
-                    <tr key={trade.id}>
-                      <td>
-                        <div className="market-icon">
-                          <span className="badge badge-sold">{trade.market}</span>
-                          <div>
-                            <div className="market-symbol">{trade.ticker}</div>
-                            <div className="market-name">{trade.name}</div>
+            <>
+              <table>
+                <thead>
+                  <tr>
+                    <th>자산 (Asset)</th>
+                    <th>매수 / 매도 단가</th>
+                    <th>수익률 (PnL)</th>
+                    <th>매도 사유 (Reason)</th>
+                    <th>매도 시간 (Time)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedSoldTrades.map(trade => {
+                    const pnl = ((trade.sell_price - trade.buy_price) / trade.buy_price) * 100
+                    const isWin = pnl > 0
+                    const assetColor = stringToColor(trade.ticker);
+                    
+                    return (
+                      <tr key={trade.id}>
+                        <td>
+                          <div className="market-icon" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: assetColor }}></div>
+                            <span className="badge badge-sold">{trade.market}</span>
+                            <div>
+                              <div className="market-symbol">{trade.ticker}</div>
+                              <div className="market-name">{trade.name}</div>
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>매수: {formatCurrency(trade.buy_price, trade.market)}</div>
-                        <div style={{ fontWeight: 600 }}>매도: {formatCurrency(trade.sell_price, trade.market)}</div>
-                      </td>
-                      <td>
-                        <span className={`badge ${isWin ? 'badge-active' : ''}`} style={{ 
-                          backgroundColor: isWin ? 'var(--success-glow)' : 'var(--danger-glow)',
-                          color: isWin ? 'var(--success)' : 'var(--danger)',
-                          border: 'none'
-                        }}>
-                          {isWin ? <TrendingUp size={14} style={{ marginRight: '4px' }}/> : <TrendingDown size={14} style={{ marginRight: '4px' }}/>}
-                          {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
-                        </span>
-                      </td>
-                      <td className="stat-subtitle">{trade.sell_reason || 'Manual/System'}</td>
-                      <td className="stat-subtitle">
-                        <div>{formatDate(trade.sell_time)}</div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+                        </td>
+                        <td>
+                          <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>매수: {formatCurrency(trade.buy_price, trade.market)}</div>
+                          <div style={{ fontWeight: 600 }}>매도: {formatCurrency(trade.sell_price, trade.market)}</div>
+                        </td>
+                        <td>
+                          <span className={`badge ${isWin ? 'badge-active' : ''}`} style={{ 
+                            backgroundColor: isWin ? 'var(--success-glow)' : 'var(--danger-glow)',
+                            color: isWin ? 'var(--success)' : 'var(--danger)',
+                            border: 'none'
+                          }}>
+                            {isWin ? <TrendingUp size={14} style={{ marginRight: '4px' }}/> : <TrendingDown size={14} style={{ marginRight: '4px' }}/>}
+                            {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
+                          </span>
+                        </td>
+                        <td className="stat-subtitle" style={{ maxWidth: '250px', whiteSpace: 'normal', lineHeight: 1.4 }}>
+                          {trade.sell_reason || 'Manual/System'}
+                        </td>
+                        <td className="stat-subtitle">
+                          <div>{formatDate(trade.sell_time)}</div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+              
+              {/* Pagination Controls */}
+              {totalPages > 1 && (
+                <div className="pagination" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '1rem', padding: '1rem 0', marginTop: '1rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+                  <button 
+                    onClick={handlePrevPage} 
+                    disabled={currentPage === 1}
+                    className="btn-icon"
+                    style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.1)', color: currentPage === 1 ? 'var(--text-muted)' : 'var(--text-primary)', padding: '0.5rem', borderRadius: '8px', cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
+                  >
+                    <ChevronLeft size={20} />
+                  </button>
+                  <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                    {currentPage} / {totalPages}
+                  </span>
+                  <button 
+                    onClick={handleNextPage} 
+                    disabled={currentPage === totalPages}
+                    className="btn-icon"
+                    style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.1)', color: currentPage === totalPages ? 'var(--text-muted)' : 'var(--text-primary)', padding: '0.5rem', borderRadius: '8px', cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
+                  >
+                    <ChevronRight size={20} />
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </section>

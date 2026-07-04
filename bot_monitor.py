@@ -115,9 +115,9 @@ def start_monitor():
             # 5초마다 긴급 매도 명령 감시
             check_pending_sells()
             
-            # 5분(300초)마다 일반 익절/손절 감시
+            # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신
             now = time.time()
-            if now - last_active_check >= 300:
+            if now - last_active_check >= 60:
                 check_active_trades()
                 last_active_check = now
         except Exception as e:

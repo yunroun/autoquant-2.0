@@ -17,16 +17,7 @@ def check_active_trades():
     settings = db_client.get_bot_settings()
     paused_tickers = settings.get("paused_tickers", [])
     
-    # 먼저 원격 긴급 매도(pending_sell) 명령이 있는지 확인하고 처리
-    pending_sells = db_client.get_pending_sells()
-    for trade in pending_sells:
-        ticker = trade['ticker']
-        market = trade['market']
-        print(f"[{ticker}] 긴급 매도 명령 수신! 즉시 시장가 매도 진행...")
-        current_price = crypto_market.get_current_crypto_price(ticker) if market == "CRYPTO" else stock_market.get_current_stock_price(ticker)
-        if current_price == 0:
-            current_price = float(trade['buy_price'])
-        db_client.update_trade_sold(trade['id'], current_price, "긴급 사용자 원격 매도 (Panic Sell)")
+    # 원격 긴급 매도(pending_sell)는 start_monitor에서 5초마다 별도로 감시합니다.
 
     for trade in active_trades:
         ticker = trade['ticker']
@@ -105,14 +96,33 @@ def check_active_trades():
             )
             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
+def check_pending_sells():
+    pending_sells = db_client.get_pending_sells()
+    for trade in pending_sells:
+        ticker = trade['ticker']
+        market = trade['market']
+        print(f"[{ticker}] 긴급 매도 명령 수신! 즉시 시장가 매도 진행...")
+        current_price = crypto_market.get_current_crypto_price(ticker) if market == "CRYPTO" else stock_market.get_current_stock_price(ticker)
+        if current_price == 0:
+            current_price = float(trade['buy_price'])
+        db_client.update_trade_sold(trade['id'], current_price, "긴급 사용자 원격 매도 (Panic Sell)")
+
 def start_monitor():
     import time
+    last_active_check = 0
     while True:
         try:
-            check_active_trades()
+            # 5초마다 긴급 매도 명령 감시
+            check_pending_sells()
+            
+            # 5분(300초)마다 일반 익절/손절 감시
+            now = time.time()
+            if now - last_active_check >= 300:
+                check_active_trades()
+                last_active_check = now
         except Exception as e:
             print(f"Error in monitor: {e}")
-        time.sleep(300) # 5분마다 실행
+        time.sleep(5) # 5초마다 루프 실행
 
 if __name__ == "__main__":
     print("====================================")

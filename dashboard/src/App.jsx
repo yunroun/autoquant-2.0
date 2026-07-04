@@ -75,10 +75,25 @@ function App() {
       const data = await res.json()
       if (data && data.data && data.data[0]) {
         setFng(data.data[0])
+        return
       }
     } catch (err) {
-      console.error(err)
+      console.warn('FNG direct fetch failed, trying proxy...', err)
     }
+    // Fallback: try CORS proxy
+    try {
+      const res = await fetch('https://api.allorigins.win/get?url=' + encodeURIComponent('https://api.alternative.me/fng/'))
+      const wrapper = await res.json()
+      const data = JSON.parse(wrapper.contents)
+      if (data && data.data && data.data[0]) {
+        setFng(data.data[0])
+        return
+      }
+    } catch (err2) {
+      console.warn('FNG proxy fetch also failed:', err2)
+    }
+    // Final fallback: show a default value instead of infinite loading
+    setFng({ value: '--', value_classification: '데이터 없음' })
   }
 
   const fetchTrades = async () => {
@@ -127,9 +142,24 @@ function App() {
   const emergencySell = async (ticker) => {
     if(!window.confirm(`정말 [${ticker}] 종목을 즉시 시장가 매도하시겠습니까?`)) return;
     try {
-      // Set status to pending_sell so Python bot picks it up
-      await supabase.from('trades').update({ status: 'pending_sell' }).eq('ticker', ticker).eq('status', 'active')
-      alert('긴급 매도 명령이 클라우드로 전송되었습니다. 봇이 확인 후 즉시 매도합니다.')
+      // Find the active trade for this ticker to get its current price
+      const targetTrade = trades.find(t => t.ticker === ticker && t.status === 'active')
+      if (!targetTrade) {
+        alert('해당 종목의 활성 거래를 찾을 수 없습니다.')
+        return
+      }
+      const sellPrice = targetTrade.sell_price || targetTrade.current_price || targetTrade.buy_price
+      const now = new Date().toISOString()
+      
+      // Directly mark as sold with sell_price and sell_time so it appears in charts immediately
+      await supabase.from('trades').update({ 
+        status: 'sold', 
+        sell_price: sellPrice,
+        sell_time: now,
+        sell_reason: '긴급 사용자 원격 매도 (Panic Sell)'
+      }).eq('ticker', ticker).eq('status', 'active')
+      
+      alert(`[${ticker}] 긴급 매도가 완료되었습니다!`)
       fetchTrades()
     } catch (err) {
       console.error(err)

@@ -1,9 +1,13 @@
 import time
 from datetime import datetime
-import db_client
-import crypto_market
-import stock_market
-import telegram_ui
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from infra import db_client
+from market import crypto_market
+from market import stock_market
+from infra import telegram_ui
 import config
 
 def check_active_trades():

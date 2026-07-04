@@ -1,8 +1,12 @@
 import yfinance as yf
 import pandas as pd
 import time
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import config
-from technical_indicators import (
+from market.technical_indicators import (
     calculate_ema,
     calculate_rsi,
     calculate_macd,

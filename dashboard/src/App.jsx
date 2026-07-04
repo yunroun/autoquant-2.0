@@ -18,6 +18,11 @@ function App() {
   const [aiLogs, setAiLogs] = useState([])
   const [botSettings, setBotSettings] = useState({ global_pause: false, paused_tickers: [] })
   const [fng, setFng] = useState(null) // Fear and Greed
+  
+  // States for AI Backtesting Tab
+  const [activeTab, setActiveTab] = useState('live') // 'live' or 'backtest'
+  const [backtestResults, setBacktestResults] = useState([])
+  const [trainingLogs, setTrainingLogs] = useState([])
 
   const logsEndRef = useRef(null)
 
@@ -32,6 +37,8 @@ function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trades' }, () => fetchTrades())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bot_settings' }, () => fetchBotData())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ai_logs' }, () => fetchBotData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'backtest_results' }, () => fetchBacktestData())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'training_logs' }, () => fetchBacktestData())
       .subscribe()
 
     return () => {
@@ -68,6 +75,25 @@ function App() {
       console.error('Failed to fetch bot data:', err)
     }
   }
+
+  const fetchBacktestData = async () => {
+    try {
+      const { data: btData } = await supabase.from('backtest_results').select('*').order('created_at', { ascending: false })
+      if (btData) setBacktestResults(btData)
+      
+      const { data: tlData } = await supabase.from('training_logs').select('*').order('created_at', { ascending: false }).limit(50)
+      if (tlData) setTrainingLogs(tlData)
+    } catch (err) {
+      console.error('Failed to fetch backtest data:', err)
+    }
+  }
+
+  // Fetch backtest data when tab changes to backtest
+  useEffect(() => {
+    if (activeTab === 'backtest') {
+      fetchBacktestData()
+    }
+  }, [activeTab])
 
   const fetchFearAndGreed = async () => {
     try {
@@ -383,8 +409,110 @@ function App() {
         </div>
       </header>
 
-      {/* Control & Insights Grid */}
-      <div className="stats-grid" style={{ marginBottom: '1.5rem' }}>
+      {/* Tabs Navigation */}
+      <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem', borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '0.5rem' }}>
+        <button 
+          onClick={() => setActiveTab('live')}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            color: activeTab === 'live' ? 'var(--accent-primary)' : 'var(--text-muted)',
+            fontWeight: activeTab === 'live' ? 'bold' : 'normal',
+            fontSize: '1.1rem',
+            cursor: 'pointer',
+            padding: '0.5rem 1rem',
+            borderBottom: activeTab === 'live' ? '2px solid var(--accent-primary)' : 'none'
+          }}
+        >
+          📊 실시간 투자 대시보드
+        </button>
+        <button 
+          onClick={() => setActiveTab('backtest')}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            color: activeTab === 'backtest' ? 'var(--accent-primary)' : 'var(--text-muted)',
+            fontWeight: activeTab === 'backtest' ? 'bold' : 'normal',
+            fontSize: '1.1rem',
+            cursor: 'pointer',
+            padding: '0.5rem 1rem',
+            borderBottom: activeTab === 'backtest' ? '2px solid var(--accent-primary)' : 'none'
+          }}
+        >
+          🧪 AI 백테스팅 학습실
+        </button>
+      </div>
+
+      {activeTab === 'backtest' && (
+        <div className="backtest-tab">
+          <h2 style={{ marginBottom: '1rem', color: 'var(--accent-primary)' }}><Brain size={24} style={{ verticalAlign: 'middle', marginRight: '8px' }}/>AI 백테스팅 및 딥러닝 훈련 현황</h2>
+          
+          <div className="stats-grid" style={{ marginBottom: '2rem' }}>
+            <div className="glass-card stat-card">
+              <h3 style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>최근 기술적 파라미터 최적화 (Phase 1)</h3>
+              {backtestResults.length === 0 ? <p>결과 없음</p> : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                        <th style={{ padding: '0.5rem' }}>시장</th>
+                        <th style={{ padding: '0.5rem' }}>전략</th>
+                        <th style={{ padding: '0.5rem' }}>수익률</th>
+                        <th style={{ padding: '0.5rem' }}>승률</th>
+                        <th style={{ padding: '0.5rem' }}>매매횟수</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {backtestResults.slice(0, 5).map(res => (
+                        <tr key={res.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          <td style={{ padding: '0.5rem' }}>{res.market_type}</td>
+                          <td style={{ padding: '0.5rem' }}>{res.strategy_name}</td>
+                          <td style={{ padding: '0.5rem', color: res.total_return >= 0 ? 'var(--success)' : 'var(--danger)' }}>{res.total_return.toFixed(2)}%</td>
+                          <td style={{ padding: '0.5rem' }}>{res.win_rate.toFixed(1)}%</td>
+                          <td style={{ padding: '0.5rem' }}>{res.total_trades}회</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="glass-card stat-card">
+              <h3 style={{ color: 'var(--text-secondary)', marginBottom: '1rem' }}>최근 딥러닝 모델 학습 (Phase 2)</h3>
+              {trainingLogs.length === 0 ? <p>결과 없음</p> : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', textAlign: 'left', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                        <th style={{ padding: '0.5rem' }}>시장/모델</th>
+                        <th style={{ padding: '0.5rem' }}>Epoch</th>
+                        <th style={{ padding: '0.5rem' }}>Loss</th>
+                        <th style={{ padding: '0.5rem' }}>Accuracy</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {trainingLogs.slice(0, 5).map(log => (
+                        <tr key={log.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          <td style={{ padding: '0.5rem' }}>{log.market_type} ({log.model_version})</td>
+                          <td style={{ padding: '0.5rem' }}>{log.epoch}</td>
+                          <td style={{ padding: '0.5rem' }}>{log.val_loss?.toFixed(4)}</td>
+                          <td style={{ padding: '0.5rem', color: log.val_accuracy > 50 ? 'var(--success)' : 'var(--warning)' }}>{log.val_accuracy?.toFixed(1)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'live' && (
+        <>
+          {/* Control & Insights Grid */}
+          <div className="stats-grid" style={{ marginBottom: '1.5rem' }}>
         
         {/* Market Sentiment Panel */}
         <div className="glass-card stat-card" style={{ flex: 1, minHeight: '150px' }}>
@@ -730,6 +858,8 @@ function App() {
           )}
         </div>
       </section>
+        </>
+      )}
 
     </div>
   )

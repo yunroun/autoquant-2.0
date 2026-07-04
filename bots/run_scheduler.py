@@ -1,9 +1,13 @@
 import schedule
 import time
 from datetime import datetime
-from bot_crypto import run_crypto_bot
-from bot_stock import run_stock_bot
-import db_client
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from bots.bot_crypto import run_crypto_bot
+from bots.bot_stock import run_stock_bot
+from infra import db_client
 
 def job_crypto():
     settings = db_client.get_bot_settings()

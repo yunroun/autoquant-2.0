@@ -1,9 +1,9 @@
 import threading
 import os
-from run_scheduler import start_scheduler
-from bot_monitor import start_monitor
 from flask import Flask
 from flask_cors import CORS
+from bots.run_scheduler import start_scheduler
+from bots.bot_monitor import start_monitor
 
 app = Flask(__name__)
 CORS(app)

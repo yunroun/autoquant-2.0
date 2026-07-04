@@ -1,8 +1,12 @@
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import config
-from crypto_market import get_crypto_candidates
-from ai_translator import translate_to_beginner
-from telegram_ui import send_telegram_message, format_buy_recommendation
-import db_client
+from market.crypto_market import get_crypto_candidates
+from ai.ai_translator import translate_to_beginner
+from infra.telegram_ui import send_telegram_message, format_buy_recommendation
+from infra import db_client
 
 
 def run_crypto_bot():

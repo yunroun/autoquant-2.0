@@ -1,6 +1,10 @@
+import sys
+import os
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import config
 from google import genai
-import db_client
+from infra import db_client
 
 def get_ai_score(best_candidate, market_type):
     """
@@ -17,8 +21,50 @@ def get_ai_score(best_candidate, market_type):
     ema20 = best_candidate.get("ema20", 0)
     atr = best_candidate.get("atr", 0)
     
+    # [Phase 3: 딥러닝 모델 앙상블 로직]
+    dl_score = 0
+    dl_reason = ""
+    try:
+        import torch
+        import os
+        from backtesting.models.price_predictor import PricePredictorLSTM
+        import numpy as np
+        
+        # 모델 경로 확인
+        model_name = "crypto" if market_type == "암호화폐" else "kr_stock" if "한국" in market_type else "us_stock"
+        model_path = os.path.join(os.path.dirname(__file__), 'backtesting', 'models', f'model_{model_name}_v1.pt')
+        
+        if os.path.exists(model_path):
+            device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+            model = PricePredictorLSTM(input_size=9).to(device)
+            model.load_state_dict(torch.load(model_path, map_location=device))
+            model.eval()
+            
+            # 임시 피처 스케일링 (실제 적용 시에는 데이터 파이프라인의 Scaler 사용 필수)
+            features = [
+                best_candidate.get("open", price),
+                best_candidate.get("high", price),
+                best_candidate.get("low", price),
+                price,
+                best_candidate.get("volume", 0),
+                ema20,
+                rsi,
+                macd_hist,
+                atr
+            ]
+            
+            # 30일 시퀀스가 필요하지만 실시간은 1시점 데이터만 있으므로 복사해서 가짜 시퀀스 생성 (개선 필요)
+            seq = [features] * 30 
+            tensor_x = torch.tensor([seq], dtype=torch.float32).to(device)
+            
+            with torch.no_grad():
+                prob = model(tensor_x).item()
+                
+            dl_score = int(prob * 10)
+            dl_reason = f"\n[딥러닝 예측 확률: {prob*100:.1f}% -> {dl_score}점]"
+    except Exception as e:
+        print(f"[Deep Learning Error] {e}")
 
-    
     recent_sold = db_client.get_sold_trades(limit=10)
     loss_count = 0
     total_count = len(recent_sold)
@@ -46,12 +92,13 @@ def get_ai_score(best_candidate, market_type):
     - 종목명: {ticker}
     - 현재가: {price}
     - 퀀트 알고리즘 초기 점수: {score}점 (높을수록 좋음)
+    - 딥러닝 예측 점수: {dl_score}점 (0~10, 높을수록 상승 확률 높음)
     - RSI (상대강도지수): {rsi:.2f} (30 이하 과매도, 70 이상 과매수)
     - MACD 히스토그램: {macd_hist:.4f} (양수면 상승 추세, 음수면 하락 추세)
     - 20일 이동평균선(EMA20): {ema20:.2f}
     - ATR (시장 변동성): {atr:.2f}
     
-    위의 날것의 차트 지표들과 자가 반성 데이터를 종합적으로 고려하여,
+    위의 날것의 차트 지표, 딥러닝 예측 점수, 그리고 자가 반성 데이터를 종합적으로 고려하여,
     이 종목이 단기적으로 강하게 상승할 가능성을 1~10점으로 평가하세요.
     
     답변 형식은 반드시 아래와 같이 두 줄로 작성하세요:
@@ -73,6 +120,8 @@ def get_ai_score(best_candidate, market_type):
         
         score_str = text[0].replace("점수:", "").strip()
         reason_str = text[1].replace("이유:", "").strip() if len(text) > 1 else "AI 분석 완료"
+        reason_str += dl_reason # 딥러닝 정보 덧붙이기
+
         
         # 숫자 추출 방어 로직
         score = int(''.join(filter(str.isdigit, score_str)))

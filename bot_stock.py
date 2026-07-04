@@ -58,10 +58,16 @@ def run_stock_bot():
     existing_trade = next((t for t in active_trades if t["ticker"] == ticker_id and t["market"] in ("KR", "US")), None)
 
     if existing_trade:
-        # 이미 보유 중인 경우 -> 추가 매수(물타기) 계산
         old_qty = float(existing_trade.get("quantity", 0))
         old_inv = float(existing_trade.get("investment_amount", 0))
+        old_avg_price = float(existing_trade.get("buy_price", 0))
         
+        # [무한 매수 방지] 현재가가 평단가 대비 최소 3% 하락한 상태가 아니면 매수 보류 (단타 무한 매수 방지)
+        if best["price"] > old_avg_price * 0.97:
+            print(f"[Stock] {best['name']} 이미 보유 중. 물타기 조건(-3% 하락)을 만족하지 않아 매수를 보류합니다.")
+            return
+        
+        # 이미 보유 중인 경우 -> 추가 매수(물타기) 계산
         new_qty = old_qty + quantity
         new_inv = old_inv + investment_amount
         new_avg_price = new_inv / new_qty

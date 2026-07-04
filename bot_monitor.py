@@ -108,7 +108,6 @@ def check_pending_sells():
         db_client.update_trade_sold(trade['id'], current_price, "긴급 사용자 원격 매도 (Panic Sell)")
 
 def start_monitor():
-    import time
     last_active_check = 0
     while True:
         try:

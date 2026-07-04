@@ -1,4 +1,5 @@
 flask
+flask-cors
 pandas
 numpy
 yfinance
@@ -6,3 +7,4 @@ requests
 schedule
 supabase
 google-genai
+python-dotenv

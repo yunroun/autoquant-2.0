@@ -1,5 +1,6 @@
 import config
 from google import genai
+import db_client
 
 def get_ai_score(best_candidate, market_type):
     """
@@ -16,11 +17,7 @@ def get_ai_score(best_candidate, market_type):
     ema20 = best_candidate.get("ema20", 0)
     atr = best_candidate.get("atr", 0)
     
-    # [AI 자가 학습 (Self-Reflection) 모듈]
-    import db_client
-    import json
-    import os
-    from datetime import datetime, timezone, timedelta
+
     
     recent_sold = db_client.get_sold_trades(limit=10)
     loss_count = 0
@@ -83,7 +80,6 @@ def get_ai_score(best_candidate, market_type):
         if score < 0: score = 0
         
         # [AI 로그 저장]
-        logs_file = "ai_logs.json"
         decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
         db_client.insert_ai_log(ticker, reason_str, score, decision)
             
@@ -95,5 +91,9 @@ def get_ai_score(best_candidate, market_type):
 
 if __name__ == "__main__":
     # Test Run
-    s, r = get_ai_score("비트코인(BTC)", 85000000, 7, "암호화폐")
+    test_candidate = {
+        "name": "BTC", "price": 85000000, "score": 7,
+        "rsi": 55, "macd_hist": 100, "ema20": 84000000, "atr": 2000000
+    }
+    s, r = get_ai_score(test_candidate, "암호화폐")
     print(f"점수: {s}, 이유: {r}")

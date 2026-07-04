@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+venv/
+.venv/
+
+# Environment & Secrets
+.env
+*.env
+
+# Legacy local data files (migrated to Supabase)
+ai_logs.json
+bot_settings.json
+history_crypto.json
+history_stock.json
+history_mock.json
+output.txt
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node (dashboard)
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.vercel/
+
+# PyTorch models (large binary files)
+backtesting/models/*.pt
+backtesting/models/*.pth
+backtesting/models/*.h5
+
+# Misc
+*.docx

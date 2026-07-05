@@ -11,7 +11,7 @@ def get_ai_score(best_candidate, market_type):
     Gemini AI에게 종목의 기술적 지표(Raw Data)를 전달하여 1~10점 사이의 AI 매력도 점수와 짧은 코멘트를 받아옵니다.
     """
     if not config.GEMINI_API_KEY:
-        return 0, "AI 엔진이 비활성화되어 있습니다."
+        return 0, "AI 엔진이 비활성화되어 있습니다.", 0.5
         
     ticker = best_candidate.get("name", "Unknown")
     price = best_candidate.get("price", 0)
@@ -31,7 +31,7 @@ def get_ai_score(best_candidate, market_type):
         import numpy as np
         
         # 모델 경로 확인
-        model_name = "crypto" if market_type == "암호화폐" else "kr" if "한국" in market_type else "us"
+        model_name = "crypto" if market_type == "코인" else "kr" if market_type == "주식" and best_candidate.get("market") == "KR" else "us"
         model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backtesting', 'models', f'model_{model_name}_v1.pt')
         
         if os.path.exists(model_path):

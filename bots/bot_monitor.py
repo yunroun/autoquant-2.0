@@ -53,11 +53,11 @@ def check_active_trades():
         currency = "원" if market == "KR" or market == "CRYPTO" else "$"
         
         # 1차 익절(50%) 조건: 현재가가 타겟가 도달 + 아직 분할매도를 안 한 상태
-        # (간단한 구분을 위해 타겟가가 매수가 대비 10% 미만 차이일 때 1차 익절로 간주)
-        is_first_profit = (current_price >= target_price) and (target_price < buy_price * 1.1)
+        already_partial_sold = trade.get('partial_sold', False)
+        is_first_profit = (current_price >= target_price) and not already_partial_sold
         
-        # 2차(전량) 익절 조건: 이미 1차 익절을 해서 타겟가가 많이 높아진 상태에서 도달
-        is_final_profit = (current_price >= target_price) and not is_first_profit
+        # 2차(전량) 익절 조건: 이미 1차 익절을 해서 분할매도 완료된 상태에서 타겟가 재도달
+        is_final_profit = (current_price >= target_price) and already_partial_sold
         
         is_loss = current_price <= stop_loss
         
@@ -105,11 +105,27 @@ def check_pending_sells():
     for trade in pending_sells:
         ticker = trade['ticker']
         market = trade['market']
+        name = trade.get('name', ticker)
+        buy_price = float(trade.get('buy_price', 0))
+        inv_amt = float(trade.get('investment_amount', 0))
+        qty = float(trade.get('quantity', 0))
         print(f"[{ticker}] 긴급 매도 명령 수신! 즉시 시장가 매도 진행...")
         current_price = crypto_market.get_current_crypto_price(ticker) if market == "CRYPTO" else stock_market.get_current_stock_price(ticker)
         if current_price == 0:
-            current_price = float(trade['buy_price'])
+            current_price = buy_price
         db_client.update_trade_sold(trade['id'], current_price, "긴급 사용자 원격 매도 (Panic Sell)")
+        
+        # 긴급 매도 결과 텔레그램 알림
+        currency = "원" if market in ("KR", "CRYPTO") else "$"
+        pnl = ((current_price - buy_price) / buy_price) * 100 if buy_price > 0 else 0
+        msg = telegram_ui.format_sell_notification(
+            market_type="코인" if market == "CRYPTO" else "주식",
+            symbol=name, buy_price=buy_price, sell_price=current_price,
+            investment_amount=inv_amt, quantity=qty,
+            reason="긴급 사용자 원격 매도 (Panic Sell)",
+            is_profit=pnl > 0, currency=currency
+        )
+        telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
 def start_monitor():
     last_active_check = 0

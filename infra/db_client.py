@@ -6,9 +6,15 @@ import config
 from supabase import create_client, Client
 from datetime import datetime, timezone
 
+_supabase_client = None
+
 def get_supabase() -> Client:
+    global _supabase_client
+    if _supabase_client is not None:
+        return _supabase_client
     if config.SUPABASE_URL and config.SUPABASE_KEY:
-        return create_client(config.SUPABASE_URL, config.SUPABASE_KEY)
+        _supabase_client = create_client(config.SUPABASE_URL, config.SUPABASE_KEY)
+        return _supabase_client
     raise Exception("SUPABASE_URL and SUPABASE_KEY are required in config.py")
 
 def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, investment_amount, quantity):
@@ -96,10 +102,11 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
         remain_qty = old_qty - sold_qty
         remain_inv = old_inv - sold_inv
         
-        # 1. 기존 액티브 데이터 수량 감소
+        # 1. 기존 액티브 데이터 수량 감소 + 분할매도 완료 플래그
         supabase.table("trades").update({
             "quantity": remain_qty,
             "investment_amount": remain_inv,
+            "partial_sold": True,
         }).eq("id", active_trade['id']).execute()
         
         # 2. 매도 완료된 데이터 새로 삽입 (기록용)

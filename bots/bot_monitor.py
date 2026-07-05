@@ -131,5 +131,5 @@ if __name__ == "__main__":
     print("====================================")
     print("AutoQuant 2.0 클라우드 매도 감시 봇 실행")
     print("====================================")
-    check_active_trades()
+    start_monitor()
 

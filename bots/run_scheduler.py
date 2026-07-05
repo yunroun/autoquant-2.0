@@ -27,6 +27,15 @@ def job_stock():
     run_stock_bot()
     print("Stock Bot execution finished.")
 
+from backtesting.self_learning import run_self_learning
+
+def job_self_learning():
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 자가 학습(Self-Learning) 파이프라인 시작...")
+    try:
+        run_self_learning()
+    except Exception as e:
+        print(f"[Scheduler Error] Self-learning failed: {e}")
+
 def start_scheduler():
     print("AutoQuant 2.0 Scheduler Started. Waiting for strict timing...")
     
@@ -34,9 +43,13 @@ def start_scheduler():
     schedule.every().hour.at(":00").do(job_stock)
     schedule.every().hour.at(":30").do(job_crypto)
     
+    # 자가 학습 (매일 자정 23:30에 어제 하루동안 쌓인 매매 결과를 피드백)
+    schedule.every().day.at("23:30").do(job_self_learning)
+    
     # 즉시 테스트 실행이 필요하면 주석 해제 (지금은 대기 모드)
-    job_stock()
-    job_crypto()
+    # job_stock()
+    # job_crypto()
+    job_self_learning() # 서버 켜질 때 한 번 피드백 루프 돌게 함
 
     while True:
         schedule.run_pending()

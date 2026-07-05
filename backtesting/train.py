@@ -91,12 +91,12 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
     model = PricePredictorLSTM(input_size=X.shape[2]).to(device)
     
     criterion = nn.BCELoss() # 이진 분류 손실 함수
-    optimizer = optim.Adam(model.parameters(), lr=0.001)
+    optimizer = optim.Adam(model.parameters(), lr=0.0005) # 학습 안정성을 위해 lr 낮춤
     
     supabase = db_client.get_supabase()
     
     best_val_loss = float('inf')
-    patience = 5
+    patience = 15 # 5는 너무 빨리 멈출 수 있어 15로 증가
     patience_counter = 0
     
     for epoch in range(epochs):
@@ -133,7 +133,9 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
         val_loss /= len(val_loader.dataset)
         val_acc = correct / total * 100 if total > 0 else 0
         
-        print(f"Epoch {epoch+1}/{epochs} - Loss: {train_loss:.4f} - Val Loss: {val_loss:.4f} - Val Acc: {val_acc:.2f}%")
+        # 10 에포크마다 혹은 마지막/얼리스타핑 때 출력
+        if (epoch + 1) % 10 == 0 or epoch == 0:
+            print(f"Epoch {epoch+1:02d}/{epochs} - Loss: {train_loss:.4f} - Val Loss: {val_loss:.4f} - Val Acc: {val_acc:.2f}%")
         
         # Supabase 로깅
         try:
@@ -144,7 +146,7 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
                     "train_loss": train_loss,
                     "val_loss": val_loss,
                     "val_accuracy": val_acc,
-                    "model_version": "LSTM_v1"
+                    "model_version": f"LSTM_v1_{ticker}"
                 }).execute()
         except Exception as e:
             pass
@@ -158,8 +160,22 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
         else:
             patience_counter += 1
             if patience_counter >= patience:
-                print("Early stopping triggered.")
+                print(f"Epoch {epoch+1:02d}/{epochs} - Loss: {train_loss:.4f} - Val Loss: {val_loss:.4f} - Val Acc: {val_acc:.2f}%")
+                print(f"Early stopping triggered for {ticker}.")
                 break
+                
+    print(f"[{market_type}] Training for {ticker} finished. Best Val Loss: {best_val_loss:.4f}\n")
 
 if __name__ == "__main__":
+    print("==================================================")
+    print("AutoQuant 2.0 Deep Learning Training Started!")
+    print("==================================================\n")
+    
+    # 대표 종목들 순차 학습
     train_model("CRYPTO", "BTC")
+    train_model("KR", "005930") # 삼성전자
+    train_model("US", "AAPL") # 애플
+    
+    print("==================================================")
+    print("All Training Completed Successfully!")
+    print("==================================================")

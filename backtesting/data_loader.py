@@ -3,12 +3,15 @@ import pandas as pd
 import yfinance as yf
 import time
 
-def fetch_crypto_history(ticker, count=200):
+def fetch_crypto_history(ticker, count=200, end_date=None):
     """업비트 과거 일봉 데이터 수집"""
     if not ticker.startswith("KRW-"):
         ticker = f"KRW-{ticker}"
         
     url = f"https://api.upbit.com/v1/candles/days?market={ticker}&count={count}"
+    if end_date:
+        url += f"&to={end_date}"
+        
     try:
         res = requests.get(url, timeout=10)
         if not res.ok:
@@ -31,7 +34,7 @@ def fetch_crypto_history(ticker, count=200):
         print(f"[DataLoader] Failed to fetch crypto {ticker}: {e}")
         return None
 
-def fetch_stock_history(ticker, is_korea=False, period="1y"):
+def fetch_stock_history(ticker, is_korea=False, period="1y", end_date=None):
     """yfinance 과거 일봉 데이터 수집"""
     try:
         if is_korea and ticker.isdigit():
@@ -39,7 +42,13 @@ def fetch_stock_history(ticker, is_korea=False, period="1y"):
         else:
             yf_ticker = ticker
             
-        df = yf.download(yf_ticker, period=period, interval="1d", progress=False)
+        kwargs = {"period": period, "interval": "1d", "progress": False}
+        if end_date:
+            # end_date가 지정되면 yf는 period 대신 start, end 사용 권장하지만, period를 지원하기도 함.
+            # 하지만 더 명확하게 하기 위해 yfinance 파라미터 전달
+            kwargs["end"] = end_date
+            
+        df = yf.download(yf_ticker, **kwargs)
         if df.empty:
             return None
             

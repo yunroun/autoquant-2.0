@@ -31,8 +31,8 @@ def get_ai_score(best_candidate, market_type):
         import numpy as np
         
         # 모델 경로 확인
-        model_name = "crypto" if market_type == "암호화폐" else "kr_stock" if "한국" in market_type else "us_stock"
-        model_path = os.path.join(os.path.dirname(__file__), 'backtesting', 'models', f'model_{model_name}_v1.pt')
+        model_name = "crypto" if market_type == "암호화폐" else "kr" if "한국" in market_type else "us"
+        model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backtesting', 'models', f'model_{model_name}_v1.pt')
         
         if os.path.exists(model_path):
             device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -100,9 +100,11 @@ def get_ai_score(best_candidate, market_type):
     
     위의 날것의 차트 지표, 딥러닝 예측 점수, 그리고 자가 반성 데이터를 종합적으로 고려하여,
     이 종목이 단기적으로 강하게 상승할 가능성을 1~10점으로 평가하세요.
+    또한 해당 리스크를 반영하여 10~100 사이의 숫자로 투자 권장 비중을 산정하세요.
     
-    답변 형식은 반드시 아래와 같이 두 줄로 작성하세요:
+    답변 형식은 반드시 아래와 같이 세 줄로 작성하세요:
     점수: [1~10 사이의 숫자만]
+    비중: [10~100 사이의 숫자만, % 단위 생략]
     이유: [왜 그 점수를 주었는지 실제 지표(RSI, MACD 등)를 언급하며 1문장으로 짧고 전문적으로 요약]
     """
     
@@ -118,25 +120,35 @@ def get_ai_score(best_candidate, market_type):
         )
         text = response.text.strip().split('\n')
         
-        score_str = text[0].replace("점수:", "").strip()
-        reason_str = text[1].replace("이유:", "").strip() if len(text) > 1 else "AI 분석 완료"
+        # 파싱 방어 로직 (빈 줄 무시)
+        text = [line for line in text if line.strip() != ""]
+        
+        score_str = text[0].replace("점수:", "").strip() if len(text) > 0 else "0"
+        ratio_str = text[1].replace("비중:", "").strip() if len(text) > 1 else "50"
+        reason_str = text[2].replace("이유:", "").strip() if len(text) > 2 else "AI 분석 완료"
         reason_str += dl_reason # 딥러닝 정보 덧붙이기
 
         
         # 숫자 추출 방어 로직
-        score = int(''.join(filter(str.isdigit, score_str)))
+        score_digits = ''.join(filter(str.isdigit, score_str))
+        score = int(score_digits) if score_digits else 0
         if score > 10: score = 10
         if score < 0: score = 0
+        
+        ratio_digits = ''.join(filter(str.isdigit, ratio_str))
+        ai_ratio = float(ratio_digits) / 100.0 if ratio_digits else 0.5
+        if ai_ratio > 1.0: ai_ratio = 1.0
+        if ai_ratio < 0.0: ai_ratio = 0.0
         
         # [AI 로그 저장]
         decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
         db_client.insert_ai_log(ticker, reason_str, score, decision)
             
-        return score, reason_str
+        return score, reason_str, ai_ratio
         
     except Exception as e:
         print(f"[AI Engine Error] {e}")
-        return 0, "AI 분석 중 오류가 발생했습니다."
+        return 0, "AI 분석 중 오류가 발생했습니다. (방어적 매수 50% 전환)", 0.5
 
 if __name__ == "__main__":
     # Test Run
@@ -144,5 +156,5 @@ if __name__ == "__main__":
         "name": "BTC", "price": 85000000, "score": 7,
         "rsi": 55, "macd_hist": 100, "ema20": 84000000, "atr": 2000000
     }
-    s, r = get_ai_score(test_candidate, "암호화폐")
-    print(f"점수: {s}, 이유: {r}")
+    s, r, rat = get_ai_score(test_candidate, "암호화폐")
+    print(f"점수: {s}, 비중: {rat*100}%, 이유: {r}")

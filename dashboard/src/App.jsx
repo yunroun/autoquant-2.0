@@ -141,6 +141,41 @@ function App() {
     }
   }
 
+  // Live Price Fetcher (Frontend Only, doesn't hit DB)
+  useEffect(() => {
+    const fetchLivePrices = async () => {
+      setTrades(prevTrades => {
+        const activeCryptos = prevTrades.filter(t => t.status !== 'sold' && t.market === 'CRYPTO');
+        if (activeCryptos.length === 0) return prevTrades;
+        
+        const markets = activeCryptos.map(t => t.ticker.startsWith('KRW-') ? t.ticker : `KRW-${t.ticker}`).join(',');
+        
+        fetch(`https://api.upbit.com/v1/ticker?markets=${markets}`)
+          .then(res => res.json())
+          .then(data => {
+            const priceMap = {};
+            data.forEach(item => {
+              const symbol = item.market.replace('KRW-', '');
+              priceMap[symbol] = item.trade_price;
+            });
+            
+            setTrades(currentTrades => currentTrades.map(t => {
+              if (t.status !== 'sold' && t.market === 'CRYPTO' && priceMap[t.ticker]) {
+                return { ...t, current_price: priceMap[t.ticker] };
+              }
+              return t;
+            }));
+          })
+          .catch(err => console.error('Live price fetch error:', err));
+          
+        return prevTrades;
+      });
+    };
+
+    const interval = setInterval(fetchLivePrices, 3000); // 3초마다 갱신
+    return () => clearInterval(interval);
+  }, []);
+
   // --- Handlers ---
   const toggleGlobalPause = async () => {
     const newPause = !botSettings.global_pause

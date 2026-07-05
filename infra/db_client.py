@@ -163,3 +163,26 @@ def update_active_trade_current_price(trade_id, current_price):
         }).eq("id", trade_id).execute()
     except Exception as e:
         print(f"[DB Error] update_active_trade_current_price failed: {e}")
+
+def get_unlearned_trades():
+    """
+    매도 완료된 내역 중 아직 자가 학습에 사용되지 않은 거래를 가져옵니다.
+    """
+    try:
+        supabase = get_supabase()
+        # is_learned 컬럼이 없는 경우를 대비해 에러 무시
+        response = supabase.table("trades").select("*").eq("status", "sold").is_("is_learned", False).execute()
+        return response.data
+    except Exception as e:
+        print(f"[DB Error] get_unlearned_trades failed: {e}")
+        return []
+
+def mark_trade_as_learned(trade_id):
+    """
+    학습이 완료된 거래 내역의 is_learned를 True로 변경합니다.
+    """
+    try:
+        supabase = get_supabase()
+        supabase.table("trades").update({"is_learned": True}).eq("id", trade_id).execute()
+    except Exception as e:
+        print(f"[DB Error] mark_trade_as_learned failed: {e}")

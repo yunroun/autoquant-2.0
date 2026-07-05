@@ -32,9 +32,9 @@ dashboard/dist/
 dashboard/.vercel/
 
 # PyTorch models (large binary files)
-backtesting/models/*.pt
-backtesting/models/*.pth
-backtesting/models/*.h5
+# backtesting/models/*.pt
+# backtesting/models/*.pth
+# backtesting/models/*.h5
 
 # Misc
 *.docx

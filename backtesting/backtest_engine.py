@@ -71,6 +71,8 @@ class BacktestEngine:
         self.balance = self.initial_balance
         self.position = 0
         self.trades = []
+        self.max_drawdown = 0
+        self.peak_balance = self.initial_balance
         
         self.add_indicators(params)
         
@@ -127,6 +129,15 @@ class BacktestEngine:
                     self.position = (invest_amount * (1 - self.trade_fee)) / self.buy_price
                     self.balance -= invest_amount
                     
+            # 3. MDD 추적 (매 틱마다 포트폴리오 가치 계산)
+            current_portfolio_value = self.balance + (self.position * current_price if self.position > 0 else 0)
+            if current_portfolio_value > self.peak_balance:
+                self.peak_balance = current_portfolio_value
+            
+            drawdown = (self.peak_balance - current_portfolio_value) / self.peak_balance * 100
+            if drawdown > self.max_drawdown:
+                self.max_drawdown = drawdown
+                    
         # 시뮬레이션 종료 시 강제 청산
         if self.position > 0:
             final_price = self.df.iloc[-1]['Close']
@@ -151,8 +162,7 @@ class BacktestEngine:
         win_rate = len(win_trades) / len(self.trades) * 100 if len(self.trades) > 0 else 0
         
         # MDD Calculation
-        # (간단히 누적 자산 곡선을 통해 계산)
-        max_drawdown = 0
+        max_drawdown = getattr(self, 'max_drawdown', 0)
         
         return {
             'params': params,

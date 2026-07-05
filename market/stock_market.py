@@ -18,11 +18,18 @@ from market.technical_indicators import (
 def fetch_stock_data(ticker):
     try:
         if ticker.isdigit():
+            # 먼저 코스피(.KS)로 시도
             yf_ticker = f"{ticker}.KS"
+            df = yf.download(yf_ticker, period="1y", interval="1d", progress=False)
+            
+            # 코스피 결과가 없거나 부족하면 코스닥(.KQ)으로 재시도
+            if df.empty or len(df) < 120:
+                yf_ticker = f"{ticker}.KQ"
+                df = yf.download(yf_ticker, period="1y", interval="1d", progress=False)
         else:
             yf_ticker = ticker
+            df = yf.download(yf_ticker, period="1y", interval="1d", progress=False)
 
-        df = yf.download(yf_ticker, period="1y", interval="1d", progress=False)
         if df.empty or len(df) < 120:
             return None
 
@@ -39,11 +46,18 @@ def get_current_stock_price(ticker):
     try:
         if ticker.isdigit():
             yf_ticker = f"{ticker}.KS"
+            t = yf.Ticker(yf_ticker)
+            df = t.history(period="1d")
+            
+            if df.empty:
+                yf_ticker = f"{ticker}.KQ"
+                t = yf.Ticker(yf_ticker)
+                df = t.history(period="1d")
         else:
             yf_ticker = ticker
+            t = yf.Ticker(yf_ticker)
+            df = t.history(period="1d")
 
-        t = yf.Ticker(yf_ticker)
-        df = t.history(period="1d")
         if not df.empty:
             return float(df["Close"].iloc[-1])
         return 0.0

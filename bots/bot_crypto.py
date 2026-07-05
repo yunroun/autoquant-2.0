@@ -24,8 +24,9 @@ def run_crypto_bot():
     # ---------------------------
     for best in candidates:
         active_trades = db_client.get_active_trades()
-        if len(active_trades) >= 10:
-            print("[Crypto] 최대 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
+        crypto_trades = [t for t in active_trades if t.get("market") == "CRYPTO"]
+        if len(crypto_trades) >= 10:
+            print("[Crypto] 최대 코인 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
             break
             
         if best["score"] < 8:

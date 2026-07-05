@@ -111,21 +111,22 @@ def run_simulation_learning(market_type, ticker, is_korea=False, count=1000, per
     state_tensor = torch.tensor(np.array(states_list), dtype=torch.float32).to(device)
     label_tensor = torch.tensor(labels_list, dtype=torch.float32).to(device)
 
-    # 미세 조정 (Fine-tuning)
-    # 배치 사이즈가 1인 경우 BatchNorm 에러를 피하기 위해 eval()로 설정 (단일 샘플인 경우)
+    # 미세 조정 (Fine-tuning) 5 에포크 반복
+    epochs = 5
     if len(states_list) == 1:
         model.eval()
     else:
         model.train()
-
-    optimizer.zero_grad()
-    output = model(state_tensor)
-    loss = criterion(output, label_tensor)
-    loss.backward()
-    optimizer.step()
-    
+        
+    for epoch in range(epochs):
+        optimizer.zero_grad()
+        output = model(state_tensor)
+        loss = criterion(output, label_tensor)
+        loss.backward()
+        optimizer.step()
+        
     total_loss = loss.item()
-    print(f"Learned {len(trades)} trades in a single batch... (Batch Loss: {total_loss:.4f})")
+    print(f"Learned {len(trades)} trades across {epochs} epochs... (Final Batch Loss: {total_loss:.4f})")
 
     # 5. 모델 저장
     torch.save(model.state_dict(), model_path)

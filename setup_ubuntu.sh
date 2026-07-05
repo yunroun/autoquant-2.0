@@ -25,8 +25,7 @@ pip install -r requirements.txt
 echo "▶️ 4. PM2를 통한 봇 백그라운드 가동 시작..."
 pm2 start ecosystem.config.js
 pm2 save
-pm2 startup | tail -n 1 > startup.sh && sudo bash startup.sh
-rm startup.sh
+sudo env PATH=$PATH:/usr/bin pm2 startup ubuntu -u $USER --hp $HOME
 
 echo "======================================"
 echo "✅ 모든 세팅이 완료되었습니다! 봇이 24시간 가동됩니다."

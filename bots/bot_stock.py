@@ -27,8 +27,9 @@ def run_stock_bot():
     # ---------------------------
     for best in all_candidates:
         active_trades = db_client.get_active_trades()
-        if len(active_trades) >= 10:
-            print("[Stock] 최대 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
+        stock_trades = [t for t in active_trades if t.get("market") in ("US", "KR")]
+        if len(stock_trades) >= 10:
+            print("[Stock] 최대 주식 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
             break
             
         if best["score"] < 8:

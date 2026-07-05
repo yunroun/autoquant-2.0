@@ -28,40 +28,52 @@ def get_ai_score(best_candidate, market_type):
         import torch
         import os
         from backtesting.models.price_predictor import PricePredictorLSTM
-        import numpy as np
+        from backtesting.data_loader import fetch_crypto_history, fetch_stock_history
+        from backtesting.train import preprocess_data, load_scaler
         
-        # 모델 경로 확인
+        # 모델 및 스케일러 경로 확인
         model_name = "crypto" if market_type == "코인" else "kr" if market_type == "주식" and best_candidate.get("market") == "KR" else "us"
-        model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backtesting', 'models', f'model_{model_name}_v1.pt')
+        base_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backtesting', 'models')
+        model_path = os.path.join(base_dir, f'model_{model_name}_v1.pt')
+        scaler_path = os.path.join(base_dir, f'scaler_{model_name}_v1.json')
         
         if os.path.exists(model_path):
-            device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-            model = PricePredictorLSTM(input_size=9).to(device)
-            model.load_state_dict(torch.load(model_path, map_location=device))
-            model.eval()
+            # 1. 실제 과거 데이터 수집 (30일 시퀀스 + 지표 계산에 필요한 여유분)
+            raw_ticker = best_candidate.get("name", "")
+            if "(" in raw_ticker:
+                raw_ticker = raw_ticker.split("(")[-1].replace(")", "").strip()
             
-            # 임시 피처 스케일링 (실제 적용 시에는 데이터 파이프라인의 Scaler 사용 필수)
-            features = [
-                best_candidate.get("open", price),
-                best_candidate.get("high", price),
-                best_candidate.get("low", price),
-                price,
-                best_candidate.get("volume", 0),
-                ema20,
-                rsi,
-                macd_hist,
-                atr
-            ]
+            if market_type == "코인":
+                df = fetch_crypto_history(raw_ticker, count=60)
+            else:
+                is_kr = best_candidate.get("market") == "KR"
+                df = fetch_stock_history(raw_ticker, is_korea=is_kr, period="3mo")
             
-            # 30일 시퀀스가 필요하지만 실시간은 1시점 데이터만 있으므로 복사해서 가짜 시퀀스 생성 (개선 필요)
-            seq = [features] * 30 
-            tensor_x = torch.tensor([seq], dtype=torch.float32).to(device)
-            
-            with torch.no_grad():
-                prob = model(tensor_x).item()
+            if df is not None and len(df) >= 45:
+                # 2. 저장된 스케일러 로드 (학습 시와 동일한 정규화 기준 적용)
+                scaler_data = load_scaler(scaler_path)
                 
-            dl_score = int(prob * 10)
-            dl_reason = f"\n[딥러닝 예측 확률: {prob*100:.1f}% -> {dl_score}점]"
+                # 3. 학습과 동일한 전처리 파이프라인 적용
+                X, _, _ = preprocess_data(df, seq_length=30, scaler=scaler_data)
+                
+                if len(X) > 0:
+                    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+                    model = PricePredictorLSTM(input_size=X.shape[2]).to(device)
+                    model.load_state_dict(torch.load(model_path, map_location=device))
+                    model.eval()
+                    
+                    # 4. 가장 최근 30일 시퀀스로 내일 상승 확률 예측
+                    last_seq = X[-1:].to(device)
+                    
+                    with torch.no_grad():
+                        prob = model(last_seq).item()
+                    
+                    dl_score = int(prob * 10)
+                    dl_reason = f"\n[딥러닝 예측 확률: {prob*100:.1f}% -> {dl_score}점]"
+                else:
+                    print(f"[DL] 전처리 후 시퀀스 부족: {raw_ticker}")
+            else:
+                print(f"[DL] 과거 데이터 부족: {raw_ticker}")
     except Exception as e:
         print(f"[Deep Learning Error] {e}")
 

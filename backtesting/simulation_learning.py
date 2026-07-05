@@ -58,7 +58,7 @@ def run_simulation_learning(market_type, ticker, is_korea=False, count=1000, per
     
     # 임시 모델 인스턴스 (입력 크기를 알기 위해 첫 번째 데이터를 전처리해봄)
     clean_df = df.dropna()
-    X_dummy, _ = preprocess_data(clean_df, seq_length=30)
+    X_dummy, _, _ = preprocess_data(clean_df, seq_length=30)
     if len(X_dummy) == 0:
         print("Failed to preprocess dummy data for input size. Skipping.")
         return
@@ -90,7 +90,7 @@ def run_simulation_learning(market_type, ticker, is_korea=False, count=1000, per
             continue
 
         # 피처 엔지니어링 및 시퀀스 추출
-        X, _ = preprocess_data(historical_df, seq_length=30)
+        X, _, _ = preprocess_data(historical_df, seq_length=30)
         if len(X) == 0:
             continue
             

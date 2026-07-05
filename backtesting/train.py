@@ -4,6 +4,7 @@ import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
 import numpy as np
 import pandas as pd
+import json
 import sys
 import os
 
@@ -13,11 +14,33 @@ from backtesting.data_loader import fetch_crypto_history, fetch_stock_history
 from backtesting.models.price_predictor import PricePredictorLSTM
 from market.technical_indicators import calculate_ema, calculate_rsi, calculate_macd, calculate_atr
 
-def preprocess_data(df, seq_length=14):
+def save_scaler(scaler, path):
+    """스케일러(min/max 값)를 JSON 파일로 저장"""
+    with open(path, 'w') as f:
+        json.dump(scaler, f, indent=2)
+    print(f"[Scaler] Saved to {path}")
+
+def load_scaler(path):
+    """저장된 스케일러를 JSON 파일에서 로드"""
+    if os.path.exists(path):
+        with open(path, 'r') as f:
+            return json.load(f)
+    return None
+
+def preprocess_data(df, seq_length=14, scaler=None):
     """
-    DataFrame에 지표를 추가하고, PyTorch 모델에 넣을 시퀀스 데이터(X)와 정답(y)으로 변환
+    DataFrame에 지표를 추가하고, PyTorch 모델에 넣을 시퀀스 데이터(X)와 정답(y)으로 변환.
+    
+    Args:
+        df: OHLCV DataFrame
+        seq_length: LSTM 입력 시퀀스 길이 (기본 14일)
+        scaler: None이면 데이터에서 min/max를 새로 계산 (학습 모드),
+                dict이면 저장된 값을 사용 (추론 모드)
+    Returns:
+        (X, y, scaler_dict)
     """
     # 지표 계산
+    df = df.copy()
     df['ema20'] = calculate_ema(df['Close'], 20)
     df['rsi'] = calculate_rsi(df['Close'], 14)
     macd, signal, hist = calculate_macd(df['Close'], 12, 26, 9)
@@ -30,15 +53,30 @@ def preprocess_data(df, seq_length=14):
     # 피처 선택 (입력 변수)
     features = ['Open', 'High', 'Low', 'Close', 'Volume', 'ema20', 'rsi', 'macd_hist', 'atr']
     
-    # 정규화 (Min-Max Scaling 단순화)
+    # 정규화 (Min-Max Scaling)
     data_scaled = df[features].copy()
-    for col in features:
-        min_val = data_scaled[col].min()
-        max_val = data_scaled[col].max()
-        if max_val > min_val:
-            data_scaled[col] = (data_scaled[col] - min_val) / (max_val - min_val)
-        else:
-            data_scaled[col] = 0
+    
+    if scaler is None:
+        # 학습 모드: 데이터에서 min/max를 새로 계산
+        scaler = {}
+        for col in features:
+            min_val = float(data_scaled[col].min())
+            max_val = float(data_scaled[col].max())
+            scaler[col] = {"min": min_val, "max": max_val}
+            if max_val > min_val:
+                data_scaled[col] = (data_scaled[col] - min_val) / (max_val - min_val)
+            else:
+                data_scaled[col] = 0
+    else:
+        # 추론 모드: 저장된 min/max 값으로 정규화
+        for col in features:
+            if col in scaler:
+                min_val = scaler[col]["min"]
+                max_val = scaler[col]["max"]
+                if max_val > min_val:
+                    data_scaled[col] = (data_scaled[col] - min_val) / (max_val - min_val)
+                else:
+                    data_scaled[col] = 0
             
     # 정답 라벨 생성 (다음 날 종가가 오늘 종가보다 오르면 1, 아니면 0)
     df['target'] = (df['Close'].shift(-1) > df['Close']).astype(int)
@@ -50,8 +88,11 @@ def preprocess_data(df, seq_length=14):
     for i in range(len(data_values) - seq_length - 1):
         X.append(data_values[i:(i + seq_length)])
         y.append(targets[i + seq_length])
+    
+    if len(X) == 0:
+        return torch.tensor([]), torch.tensor([]), scaler
         
-    return torch.tensor(np.array(X), dtype=torch.float32), torch.tensor(np.array(y), dtype=torch.float32).unsqueeze(1)
+    return torch.tensor(np.array(X), dtype=torch.float32), torch.tensor(np.array(y), dtype=torch.float32).unsqueeze(1), scaler
 
 def train_model(market_type, ticker, epochs=50, batch_size=32):
     print(f"[{market_type}] Starting Training for {ticker}...")
@@ -70,7 +111,7 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
         return
         
     # 과거 30일치(약 한 달)의 패턴을 보고 다음 날을 예측
-    X, y = preprocess_data(df, seq_length=30)
+    X, y, scaler = preprocess_data(df, seq_length=30)
     
     if len(X) < batch_size:
         print("Not enough sequences to train.")
@@ -164,7 +205,12 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
                 print(f"Early stopping triggered for {ticker}.")
                 break
                 
-    print(f"[{market_type}] Training for {ticker} finished. Best Val Loss: {best_val_loss:.4f}\n")
+    print(f"[{market_type}] Training for {ticker} finished. Best Val Loss: {best_val_loss:.4f}")
+    
+    # 학습에 사용한 스케일러 저장 (추론 시 동일한 정규화 기준 사용)
+    scaler_path = os.path.join(os.path.dirname(__file__), 'models', f'scaler_{market_type.lower()}_v1.json')
+    save_scaler(scaler, scaler_path)
+    print(f"[{market_type}] Training completed.\n")
 
 if __name__ == "__main__":
     print("==================================================")

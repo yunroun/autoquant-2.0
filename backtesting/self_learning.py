@@ -10,7 +10,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from infra.db_client import get_unlearned_trades, mark_trade_as_learned
 from backtesting.data_loader import fetch_crypto_history, fetch_stock_history
-from backtesting.train import preprocess_data
+from backtesting.train import preprocess_data, load_scaler
 from backtesting.models.price_predictor import PricePredictorLSTM
 
 def run_self_learning():
@@ -56,8 +56,13 @@ def run_self_learning():
                 print(f"Not enough historical data for {ticker} at {buy_time_str}. Skipping.")
                 continue
 
+            # 저장된 스케일러 로드 (학습과 동일한 정규화 기준)
+            model_name = "crypto" if market_type == "CRYPTO" else "kr" if market_type == "KR" else "us"
+            scaler_path = os.path.join(os.path.dirname(__file__), 'models', f'scaler_{model_name}_v1.json')
+            scaler = load_scaler(scaler_path)
+
             # Preprocess data (we only need the LAST sequence of 30 days)
-            X, _ = preprocess_data(df, seq_length=30)
+            X, _, _ = preprocess_data(df, seq_length=30, scaler=scaler)
             if len(X) == 0:
                 continue
                 

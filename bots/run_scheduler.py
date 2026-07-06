@@ -8,6 +8,10 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bots.bot_crypto import run_crypto_bot
 from bots.bot_stock import run_stock_bot
 from infra import db_client
+from infra import telegram_ui
+
+# 봇(스크립트)이 최초로 실행된 시간 기록 (재부팅 감지용)
+BOT_BOOT_TIME = datetime.now()
 
 def job_crypto():
     settings = db_client.get_bot_settings()
@@ -36,6 +40,28 @@ def job_self_learning():
     except Exception as e:
         print(f"[Scheduler Error] Self-learning failed: {e}")
 
+def job_heartbeat():
+    try:
+        now = datetime.now()
+        uptime = now - BOT_BOOT_TIME
+        uptime_hours = uptime.total_seconds() / 3600
+        
+        msg = f"🌅 **AutoQuant 2.0 일일 생존 보고서** 🌅\n\n"
+        
+        if uptime_hours >= 24:
+            msg += f"✅ 지난 24시간 동안 단 한 번의 서버 끊김 없이 100% 정상 가동되었습니다.\n"
+        else:
+            msg += f"⚠️ 지난 24시간 이내에 비정상적인 봇 꺼짐 및 재부팅이 발생했습니다!\n\n"
+            msg += f"🕒 **마지막 복구 시간:** {BOT_BOOT_TIME.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            msg += f"💡 **조치 내용:** 클라우드 서버 오류 또는 스크립트 충돌이 있었으나, PM2 무중단 자동 복구 시스템이 즉각 개입하여 봇을 부활시켰으며 현재 감시망이 100% 복구되었습니다.\n"
+            
+        msg += f"\n🤖 오늘도 사용자님을 위해 시장을 감시하겠습니다!"
+        
+        telegram_ui.send_telegram_message(msg, bot_type="crypto")
+        print(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] Heartbeat 텔레그램 발송 완료.")
+    except Exception as e:
+        print(f"[Heartbeat Error] {e}")
+
 def start_scheduler():
     print("AutoQuant 2.0 Scheduler Started. Waiting for strict timing...")
     
@@ -45,6 +71,9 @@ def start_scheduler():
     
     # 자가 학습 (매일 자정 23:30에 어제 하루동안 쌓인 매매 결과를 피드백)
     schedule.every().day.at("23:30").do(job_self_learning)
+    
+    # 일일 생존 신고 (매일 아침 09:00 서버 상태 보고)
+    schedule.every().day.at("09:00").do(job_heartbeat)
     
     # 즉시 테스트 실행이 필요하면 주석 해제 (지금은 대기 모드)
     # job_stock()

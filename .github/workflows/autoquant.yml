@@ -1,9 +1,6 @@
 name: AutoQuant 2.0 5-Min Cron
 
 on:
-  schedule:
-    # 5분마다 실행 (GitHub 시스템 상 약간의 지연이 발생할 수 있습니다)
-    - cron: '*/5 * * * *'
   workflow_dispatch: # 수동 실행 버튼 활성화
 
 jobs:

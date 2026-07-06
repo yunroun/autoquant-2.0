@@ -3,20 +3,20 @@ import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-from market.stock_market import get_stock_candidates
+from market.stock_market import get_stock_candidates, is_kr_market_open, is_us_market_open
 from ai.ai_translator import translate_to_beginner
 from infra.telegram_ui import send_telegram_message, format_buy_recommendation
 from infra import db_client
 
 
 def run_stock_bot():
-    candidates_kr = get_stock_candidates("KR")
-    candidates_us = get_stock_candidates("US")
+    candidates_kr = get_stock_candidates("KR") if is_kr_market_open() else []
+    candidates_us = get_stock_candidates("US") if is_us_market_open() else []
 
     all_candidates = candidates_kr + candidates_us
 
     if not all_candidates:
-        print("[Stock] 추천할 만한 상승 주식이 없습니다.")
+        print("[Stock] 현재 열려있는 주식 시장이 없거나 추천할 만한 종목이 없습니다. (개장 시간 외)")
         return
 
     all_candidates.sort(key=lambda x: x["score"], reverse=True)

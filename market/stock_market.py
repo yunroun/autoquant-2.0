@@ -3,6 +3,8 @@ import pandas as pd
 import time
 import sys
 import os
+from datetime import datetime
+import pytz
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
@@ -13,6 +15,28 @@ from market.technical_indicators import (
     calculate_atr,
     evaluate_score,
 )
+
+def is_kr_market_open():
+    """한국 주식 시장(KOSPI/KOSDAQ) 개장 시간 확인 (평일 09:00 ~ 15:30 KST)"""
+    tz = pytz.timezone('Asia/Seoul')
+    now = datetime.now(tz)
+    if now.weekday() >= 5: # 5: 토요일, 6: 일요일
+        return False
+    # 09:00 ~ 15:30
+    if (9 <= now.hour < 15) or (now.hour == 15 and now.minute <= 30):
+        return True
+    return False
+
+def is_us_market_open():
+    """미국 주식 시장 개장 시간 확인 (평일 09:30 ~ 16:00 EST/EDT)"""
+    tz = pytz.timezone('America/New_York')
+    now = datetime.now(tz)
+    if now.weekday() >= 5:
+        return False
+    # 09:30 ~ 16:00
+    if (now.hour == 9 and now.minute >= 30) or (10 <= now.hour < 16):
+        return True
+    return False
 
 
 def fetch_stock_data(ticker):

@@ -156,7 +156,7 @@ def get_ai_score(best_candidate, market_type):
         score_str = text[0].replace("점수:", "").strip() if len(text) > 0 else "0"
         ratio_str = text[1].replace("비중:", "").strip() if len(text) > 1 else "50"
         reason_str = text[2].replace("이유:", "").strip() if len(text) > 2 else "AI 분석 완료"
-        reason_str += dl_reason # 딥러닝 정보 덧붙이기
+        reason_str += dl_reason # 딥러닝 정보 덧뒤기
 
         
         # 숫자 추출 방어 로직
@@ -179,6 +179,54 @@ def get_ai_score(best_candidate, market_type):
     except Exception as e:
         print(f"[AI Engine Error] {e}")
         return 0, "AI 분석 중 오류가 발생했습니다. (방어적 매수 50% 전환)", 0.5
+
+def evaluate_breaking_news(ticker, news_headlines):
+    """
+    뉴스 헤드라인 목록을 분석하여 치명적 악재나 대형 호재(긴급 속보)인지 판별합니다.
+    """
+    if not config.GEMINI_API_KEY:
+        return False, ""
+        
+    if not news_headlines or len(news_headlines) == 0:
+        return False, ""
+        
+    news_text = "\n".join([f"- {n}" for n in news_headlines])
+    
+    prompt = f"""
+    당신은 금융 시장 분석 전문가입니다.
+    현재 보유 중인 종목 '{ticker}'에 대한 최신 뉴스 헤드라인들이 들어왔습니다.
+    
+    [최신 뉴스]
+    {news_text}
+    
+    위 뉴스 중에 주가에 심각한 타격을 줄 초대형 악재(상장폐지, 횡령, 배임, 대형 해킹, 유의종목 지정, 폭락 등)나 
+    주가를 크게 띄울 초대형 호재가 포함되어 있는지 판별하세요.
+    단순한 시황 뉴스나 일상적인 뉴스는 무시해야 합니다.
+    
+    답변 형식은 반드시 아래 두 줄로 작성하세요:
+    긴급: [YES 또는 NO]
+    이유: [왜 긴급 속보인지 1문장으로 요약]
+    """
+    
+    try:
+        client = genai.Client(api_key=config.GEMINI_API_KEY)
+        from google.genai import types
+        response = client.models.generate_content(
+            model='gemini-2.5-flash',
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.1)
+        )
+        text = response.text.strip().split('\n')
+        text = [line for line in text if line.strip() != ""]
+        
+        is_urgent_str = text[0].replace("긴급:", "").strip().upper() if len(text) > 0 else "NO"
+        reason = text[1].replace("이유:", "").strip() if len(text) > 1 else ""
+        
+        is_urgent = "YES" in is_urgent_str
+        return is_urgent, reason
+    except Exception as e:
+        print(f"[News Evaluation Error] {e}")
+        return False, ""
 
 if __name__ == "__main__":
     # Test Run

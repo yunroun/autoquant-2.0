@@ -8,7 +8,11 @@ from infra import db_client
 from market import crypto_market
 from market import stock_market
 from infra import telegram_ui
+from ai.ai_engine import evaluate_breaking_news
+from ai.news_fetcher import get_latest_news
 import config
+
+last_seen_headlines = {}
 
 def check_active_trades():
     print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
@@ -127,18 +131,65 @@ def check_pending_sells():
         )
         telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
+def check_news_for_holdings():
+    active_trades = db_client.get_active_trades()
+    if not active_trades:
+        return
+        
+    for trade in active_trades:
+        ticker = trade['ticker']
+        market = trade['market']
+        name = trade.get('name', ticker)
+        
+        raw_ticker = ticker.split("(")[-1].replace(")", "").strip() if "(" in ticker else ticker
+        recent_news = get_latest_news(raw_ticker, "코인" if market == "CRYPTO" else "주식")
+        
+        if not recent_news or recent_news[0] == "최근 관련 뉴스가 없습니다.":
+            continue
+            
+        # 새로운 뉴스가 있는지 확인
+        current_titles = "\n".join(recent_news)
+        last_titles = last_seen_headlines.get(ticker, "")
+        
+        if current_titles != last_titles:
+            # 뉴스가 갱신되었을 때만 AI 판별 실행
+            print(f"[{ticker}] 새로운 뉴스 발견, AI 판별 중...")
+            is_urgent, reason = evaluate_breaking_news(raw_ticker, recent_news)
+            
+            if is_urgent:
+                print(f"[{ticker}] 🚨 긴급 속보 감지! 텔레그램 전송 중...")
+                msg = f"🚨 **[긴급 속보] {name}** 🚨\n\n"
+                msg += f"📰 **주요 뉴스:**\n"
+                for n in recent_news:
+                    msg += f"- {n}\n"
+                msg += f"\n🤖 **AI 판단:** {reason}\n"
+                msg += f"\n⚠️ 대형 호재이거나 치명적 악재일 수 있습니다. 대시보드에서 매도를 고려하세요!"
+                
+                telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
+            
+            # 마지막 본 뉴스 업데이트
+            last_seen_headlines[ticker] = current_titles
+
 def start_monitor():
     last_active_check = 0
+    last_news_check = 0
     while True:
         try:
             # 5초마다 긴급 매도 명령 감시
             check_pending_sells()
             
-            # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신
             now = time.time()
+            
+            # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신
             if now - last_active_check >= 60:
                 check_active_trades()
                 last_active_check = now
+                
+            # 15분(900초)마다 보유 종목 긴급 속보 감시
+            if now - last_news_check >= 900:
+                check_news_for_holdings()
+                last_news_check = now
+                
         except Exception as e:
             print(f"Error in monitor: {e}")
         time.sleep(5) # 5초마다 루프 실행

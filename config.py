@@ -32,6 +32,9 @@ CRYPTO_TELEGRAM_CHAT_ID = os.environ.get("CRYPTO_TELEGRAM_CHAT_ID", "")
 INVEST_AMOUNT_KRW = 1000000  # 100만 원
 INVEST_AMOUNT_USD = 1000     # 1,000 달러
 
+# 단일 종목 최대 물타기 허용 횟수 (블랙홀 방어)
+MAX_ADDITIONAL_BUYS = 3
+
 # ==========================================
 # 3. 투자 대상 종목 (Target Markets)
 # ==========================================

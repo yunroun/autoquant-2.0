@@ -81,6 +81,14 @@ def run_stock_bot():
             if best["price"] > old_avg_price * 0.97:
                 print(f"[Stock] {best['name']} 이미 보유 중. 물타기 조건(-3% 하락)을 만족하지 않아 매수를 보류합니다.")
                 continue
+                
+            # [최대 투자 한도 방어 (블랙홀 방지)]
+            max_buys = getattr(config, 'MAX_ADDITIONAL_BUYS', 3)
+            base_amt = config.INVEST_AMOUNT_KRW if is_kr else config.INVEST_AMOUNT_USD
+            max_exposure = base_amt * (max_buys + 1.05)
+            if old_inv + investment_amount > max_exposure:
+                print(f"[Stock] {best['name']} 최대 물타기 허용 한도 도달! 더 이상 물을 타지 않고 존버(Hold) 모드에 돌입합니다.")
+                continue
             
             # 이미 보유 중인 경우 -> 추가 매수(물타기) 계산
             new_qty = old_qty + quantity

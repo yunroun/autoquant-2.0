@@ -3,5 +3,5 @@
   "scripts": {
     "build": "cd dashboard && npm install && npm run build && cd .. && cp -r dashboard/dist dist"
   },
-  "description": "Force Vercel rebuild"
+  "description": "Force Vercel rebuild 2"
 }

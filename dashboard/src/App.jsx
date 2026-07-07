@@ -594,8 +594,8 @@ function App() {
               <div style={{ marginTop: '1.5rem', padding: '1rem', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                   <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>자동 매매 상태</span>
-                  <span style={{ fontSize: '0.85rem', fontWeight: 'bold', color: botSettings?.is_active ? 'var(--success)' : 'var(--danger)' }}>
-                    {botSettings?.is_active ? '활성화 (Active)' : '일시정지 (Paused)'}
+                  <span style={{ fontSize: '0.85rem', fontWeight: 'bold', color: !botSettings.global_pause ? 'var(--success)' : 'var(--danger)' }}>
+                    {!botSettings.global_pause ? '활성화 (Active)' : '일시정지 (Paused)'}
                   </span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

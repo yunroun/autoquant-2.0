@@ -178,20 +178,18 @@ table {
 th {
   color: var(--text-secondary);
   font-weight: 600;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 1rem 0.75rem;
+  padding: 0.75rem 0.5rem;
   border-bottom: 1px solid var(--glass-border);
-  white-space: nowrap;
 }
 
 td {
-  padding: 1rem 0.75rem;
+  padding: 0.75rem 0.5rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   transition: background-color 0.2s ease;
-  white-space: nowrap;
 }
 
 tbody tr:hover td {

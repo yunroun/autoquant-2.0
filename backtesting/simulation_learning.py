@@ -135,7 +135,7 @@ def run_simulation_learning(market_type, ticker, is_korea=False, count=1000, per
     print(f"Simulation Learning Completed for {ticker}!")
     print(f"Total Trades Learned: {len(trades)}")
     print(f"Success/Fail Ratio: {success_count}/{fail_count}")
-    print(f"Average Loss: {total_loss/len(trades):.4f}")
+    print(f"Final Batch Loss: {total_loss:.4f}")
     print("==================================================\n")
 
 if __name__ == "__main__":

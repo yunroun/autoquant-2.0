@@ -570,6 +570,43 @@ function App() {
               </div>
             </div>
           </div>
+          
+          {fng && (
+            <div style={{ marginTop: '2rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
+                <span>Extreme Fear</span>
+                <span>Extreme Greed</span>
+              </div>
+              <div style={{ width: '100%', height: '8px', backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: '4px', overflow: 'hidden', position: 'relative' }}>
+                <div style={{ 
+                  position: 'absolute', top: 0, left: 0, height: '100%', 
+                  width: `${fng.value}%`, 
+                  background: `linear-gradient(90deg, var(--danger) 0%, var(--warning) 50%, var(--success) 100%)`,
+                  borderRadius: '4px'
+                }}></div>
+                <div style={{ 
+                  position: 'absolute', top: '-2px', left: `calc(${fng.value}% - 2px)`, 
+                  width: '4px', height: '12px', backgroundColor: 'white', borderRadius: '2px',
+                  boxShadow: '0 0 4px rgba(0,0,0,0.5)'
+                }}></div>
+              </div>
+              
+              <div style={{ marginTop: '1.5rem', padding: '1rem', background: 'rgba(255,255,255,0.03)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>자동 매매 상태</span>
+                  <span style={{ fontSize: '0.85rem', fontWeight: 'bold', color: botSettings?.is_active ? 'var(--success)' : 'var(--danger)' }}>
+                    {botSettings?.is_active ? '활성화 (Active)' : '일시정지 (Paused)'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>안전 마진 (Safety Margin)</span>
+                  <span style={{ fontSize: '0.85rem', fontWeight: 'bold', color: 'var(--accent-primary)' }}>
+                    적용됨 (Active)
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* AI Logs Feed Panel */}
@@ -742,7 +779,10 @@ function App() {
                   
                   // Use current_price updated by bot monitor, fallback to buy_price
                   const currentPrice = trade.current_price || trade.buy_price
-                  const currentValueKRW = isUSD ? (currentPrice * trade.quantity * exchangeRate) : (currentPrice * trade.quantity)
+                  const investedUSD = trade.buy_price * trade.quantity;
+                  const investedKRW = isUSD ? investedUSD * exchangeRate : investedUSD;
+                  const currentValueUSD = currentPrice * trade.quantity;
+                  const currentValueKRW = isUSD ? currentValueUSD * exchangeRate : currentValueUSD;
                   
                   const pnl = ((currentPrice - trade.buy_price) / trade.buy_price) * 100
                   const isWin = pnl > 0
@@ -772,8 +812,26 @@ function App() {
                       </td>
                       <td className="text-success" style={{ fontSize: '0.9rem' }}>{formatCurrency(trade.target_price, trade.market)}</td>
                       <td className="text-danger" style={{ fontSize: '0.9rem' }}>{formatCurrency(trade.stop_loss, trade.market)}</td>
-                      <td style={{ color: 'var(--text-secondary)' }}>{formatCurrency(trade.buy_price * trade.quantity, trade.market)}</td>
-                      <td style={{ fontWeight: 600 }}>{formatCurrency(currentValueKRW, 'KR')}</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>
+                        {isUSD ? (
+                          <div style={{ display: 'flex', flexDirection: 'column' }}>
+                            <span>{formatCurrency(investedUSD, 'US')}</span>
+                            <span style={{ fontSize: '0.8em', opacity: 0.7 }}>({formatCurrency(investedKRW, 'KR')})</span>
+                          </div>
+                        ) : (
+                          formatCurrency(investedUSD, trade.market)
+                        )}
+                      </td>
+                      <td style={{ fontWeight: 600 }}>
+                        {isUSD ? (
+                          <div style={{ display: 'flex', flexDirection: 'column' }}>
+                            <span>{formatCurrency(currentValueUSD, 'US')}</span>
+                            <span style={{ fontSize: '0.8em', opacity: 0.7, fontWeight: 'normal' }}>({formatCurrency(currentValueKRW, 'KR')})</span>
+                          </div>
+                        ) : (
+                          formatCurrency(currentValueKRW, 'KR')
+                        )}
+                      </td>
                       <td>
                         <div style={{ display: 'flex', gap: '8px' }}>
                           <button 

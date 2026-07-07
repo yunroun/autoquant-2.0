@@ -1,0 +1,6 @@
+{
+  "name": "autoquant-vercel-proxy",
+  "scripts": {
+    "build": "cd dashboard && npm install && npm run build && cd .. && cp -r dashboard/dist dist"
+  }
+}

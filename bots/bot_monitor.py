@@ -80,12 +80,18 @@ def check_active_trades():
             new_stop_loss = buy_price  # 손절가를 본전으로 올려서 최소 무손실 보장
             db_client.update_trade_add_position(trade_id, qty * 0.5, inv_amt * 0.5, buy_price, new_target, new_stop_loss)
             
-            msg = telegram_ui.format_sell_notification(
+            msg = telegram_ui.format_partial_sell_notification(
                 market_type="코인" if market == "CRYPTO" else "주식",
-                symbol=name, buy_price=buy_price, sell_price=current_price,
-                investment_amount=inv_amt * 0.5, quantity=qty * 0.5,
-                reason=reason + f"\n➡️ 남은 절반은 손절가를 본전({buy_price:,.0f})으로 올리고 홀딩합니다!",
-                is_profit=True, currency=currency
+                symbol=name, 
+                buy_price=buy_price, 
+                sell_price=current_price,
+                partial_investment=inv_amt * 0.5, 
+                partial_quantity=qty * 0.5,
+                remaining_investment=inv_amt * 0.5,
+                remaining_quantity=qty * 0.5,
+                reason=reason + "\n➡️ 남은 절반은 손절가를 본전으로 올리고 홀딩합니다!",
+                is_profit=True, 
+                currency=currency
             )
             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
             

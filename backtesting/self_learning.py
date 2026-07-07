@@ -40,6 +40,10 @@ def run_self_learning():
         # Label: 1 if profitable, 0 if loss
         label = 1.0 if sell_price > buy_price else 0.0
 
+        # Yahoo Finance 과부하 방지를 위한 1초 대기 (다중 학습 시)
+        import time
+        time.sleep(1)
+
         try:
             # Parse buy_time
             buy_dt = datetime.fromisoformat(buy_time_str.replace('Z', '+00:00'))

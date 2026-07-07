@@ -67,7 +67,7 @@ function App() {
   const fetchBotData = async () => {
     try {
       const { data: logsData } = await supabase.from('ai_logs').select('*').order('timestamp', { ascending: false }).limit(50)
-      if (logsData) setAiLogs(logsData.reverse()) // Reverse to show oldest first if mapping from top, or keep as is
+      if (logsData) setAiLogs(logsData) // Removed .reverse() to show newest first
 
       const { data: settingsData } = await supabase.from('bot_settings').select('*').eq('id', 1).single()
       if (settingsData) setBotSettings({ global_pause: settingsData.global_pause, paused_tickers: settingsData.paused_tickers || [] })
@@ -573,7 +573,7 @@ function App() {
         </div>
 
         {/* AI Logs Feed Panel */}
-        <div className="glass-card stat-card" style={{ flex: 2, minHeight: '150px', maxHeight: '180px', overflowY: 'auto' }}>
+        <div className="glass-card stat-card ai-insights-panel" style={{ flex: 2, minHeight: '150px', maxHeight: '400px', overflowY: 'auto' }}>
           <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-primary)', position: 'sticky', top: 0, backgroundColor: 'var(--bg-primary)', paddingBottom: '0.5rem', zIndex: 1 }}>
             <Brain size={16} /> AI 라이브 인사이트 (Live Insights)
           </div>
@@ -730,6 +730,7 @@ function App() {
                   <th>수익률 (PnL)</th>
                   <th>목표가 (Target)</th>
                   <th>손절가 (Stop)</th>
+                  <th>매수 금액 (Invested)</th>
                   <th>가치 (Value)</th>
                   <th>원격 제어 (Control)</th>
                 </tr>
@@ -771,7 +772,8 @@ function App() {
                       </td>
                       <td className="text-success" style={{ fontSize: '0.9rem' }}>{formatCurrency(trade.target_price, trade.market)}</td>
                       <td className="text-danger" style={{ fontSize: '0.9rem' }}>{formatCurrency(trade.stop_loss, trade.market)}</td>
-                      <td>{formatCurrency(currentValueKRW, 'KR')}</td>
+                      <td style={{ color: 'var(--text-secondary)' }}>{formatCurrency(trade.buy_price * trade.quantity, trade.market)}</td>
+                      <td style={{ fontWeight: 600 }}>{formatCurrency(currentValueKRW, 'KR')}</td>
                       <td>
                         <div style={{ display: 'flex', gap: '8px' }}>
                           <button 

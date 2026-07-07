@@ -25,6 +25,7 @@ def run_stock_bot():
     # ---------------------------
     # 다중 매수 로직 (최대 10개 슬롯 제한)
     # ---------------------------
+    ai_eval_count = 0
     for best in all_candidates:
         active_trades = db_client.get_active_trades()
         stock_trades = [t for t in active_trades if t.get("market") in ("US", "KR")]
@@ -38,6 +39,11 @@ def run_stock_bot():
             
         print(f"\n[Stock] 1차 기술적 분석 합격: {best['name']} (점수: {best['score']}점). AI 분석을 시작합니다...")
         
+        if ai_eval_count >= 3:
+            print(f"[Stock] 안전망 발동: AI 면접 제한(TOP 3)에 도달하여 {best['name']} 이후 종목의 탐색을 조기 종료합니다.")
+            break
+            
+        ai_eval_count += 1
         # AI 엔진에 raw 지표 통째로 전달
         ai_score, ai_reason, ai_ratio = get_ai_score(best, "주식")
         

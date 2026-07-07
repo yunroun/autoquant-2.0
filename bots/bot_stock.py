@@ -163,7 +163,7 @@ def run_stock_bot():
 
             msg = format_buy_recommendation(
                 market_type=market_str,
-                symbol="🌱 [신규 매수] " + best["name"],
+                symbol=best["name"],
                 current_price=new_avg_price,
                 target_price=target_price,
                 stop_loss=stop_loss,

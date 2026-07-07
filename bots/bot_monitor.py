@@ -169,6 +169,9 @@ def check_news_for_holdings():
             
             # 마지막 본 뉴스 업데이트
             last_seen_headlines[ticker] = current_titles
+            
+        # 구글 뉴스 스크래핑 및 AI API 과부하(디도스 의심) 방지를 위해 사람처럼 4초 쉬기
+        time.sleep(4)
 
 def start_monitor():
     last_active_check = 0

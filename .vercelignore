@@ -1,0 +1,10 @@
+*.py
+ai/
+bots/
+market/
+backtesting/
+sql/
+infra/
+__pycache__/
+venv/
+requirements.txt

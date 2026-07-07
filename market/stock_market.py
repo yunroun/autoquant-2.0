@@ -94,7 +94,7 @@ def get_stock_candidates(market="US"):
     candidates = []
 
     for ticker, company_name in ticker_dict.items():
-        time.sleep(0.1)
+        time.sleep(1)
         df = fetch_stock_data(ticker)
         if df is None:
             continue

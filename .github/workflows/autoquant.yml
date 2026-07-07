@@ -30,6 +30,8 @@ jobs:
         SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         TELEGRAM_CRYPTO_BOT_TOKEN: ${{ secrets.TELEGRAM_CRYPTO_BOT_TOKEN }}
         TELEGRAM_STOCK_BOT_TOKEN: ${{ secrets.TELEGRAM_STOCK_BOT_TOKEN }}
+        STOCK_TELEGRAM_CHAT_ID: ${{ secrets.STOCK_TELEGRAM_CHAT_ID }}
+        CRYPTO_TELEGRAM_CHAT_ID: ${{ secrets.CRYPTO_TELEGRAM_CHAT_ID }}
       run: |
         python bot_monitor.py
         
@@ -40,6 +42,8 @@ jobs:
         SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         TELEGRAM_CRYPTO_BOT_TOKEN: ${{ secrets.TELEGRAM_CRYPTO_BOT_TOKEN }}
         TELEGRAM_STOCK_BOT_TOKEN: ${{ secrets.TELEGRAM_STOCK_BOT_TOKEN }}
+        STOCK_TELEGRAM_CHAT_ID: ${{ secrets.STOCK_TELEGRAM_CHAT_ID }}
+        CRYPTO_TELEGRAM_CHAT_ID: ${{ secrets.CRYPTO_TELEGRAM_CHAT_ID }}
       run: |
         # 코인 봇은 24시간 5분마다 돌아갑니다.
         python bot_crypto.py
@@ -51,6 +55,8 @@ jobs:
         SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         TELEGRAM_CRYPTO_BOT_TOKEN: ${{ secrets.TELEGRAM_CRYPTO_BOT_TOKEN }}
         TELEGRAM_STOCK_BOT_TOKEN: ${{ secrets.TELEGRAM_STOCK_BOT_TOKEN }}
+        STOCK_TELEGRAM_CHAT_ID: ${{ secrets.STOCK_TELEGRAM_CHAT_ID }}
+        CRYPTO_TELEGRAM_CHAT_ID: ${{ secrets.CRYPTO_TELEGRAM_CHAT_ID }}
       run: |
         # 주식 봇은 월~금 미국장 시간에 맞춰 돌리기 위한 스크립트 추가 가능
         python bot_stock.py

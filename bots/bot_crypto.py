@@ -5,7 +5,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from market.crypto_market import get_crypto_candidates
 from ai.ai_translator import translate_to_beginner
-from infra.telegram_ui import send_telegram_message, format_buy_recommendation
+from infra.telegram_ui import send_telegram_message, format_buy_recommendation, format_additional_buy_notification
 from infra import db_client
 
 
@@ -83,6 +83,10 @@ def run_crypto_bot():
             target_price = new_avg_price + (atr * 2.0)
             stop_loss = new_avg_price - (atr * 1.5)
             
+            # 기존 거래의 데이터
+            old_target = float(existing_trade.get("target_price", 0))
+            old_stop_loss = float(existing_trade.get("stop_loss", 0))
+            
             db_client.update_trade_add_position(
                 trade_id=existing_trade["id"],
                 new_quantity=new_qty,
@@ -91,7 +95,35 @@ def run_crypto_bot():
                 new_target=target_price,
                 new_stop_loss=stop_loss
             )
-            trade_type_msg = "🔥 [추가 매수 / 평단가 조절]"
+            
+            format_price = f"{new_avg_price:,.0f}"
+            format_target = f"{target_price:,.0f}"
+
+            beginner_reason = translate_to_beginner(
+                symbol=best["name"],
+                current_price=format_price,
+                target_price=format_target,
+                reason_data=best["internal_reason"],
+                market_type="코인",
+            )
+            combined_reason = f"🧐 전문가 의견:\n{ai_reason}\n\n🐣 초보자 요약:\n{beginner_reason}"
+
+            msg = format_additional_buy_notification(
+                market_type="코인",
+                symbol=best["name"],
+                current_price=best["price"],
+                old_avg_price=old_avg_price,
+                new_avg_price=new_avg_price,
+                old_target=old_target,
+                new_target=target_price,
+                old_stop_loss=old_stop_loss,
+                new_stop_loss=stop_loss,
+                old_investment=old_inv,
+                added_investment=investment_amount,
+                total_quantity=new_qty,
+                ai_comment=combined_reason,
+                currency="원"
+            )
         else:
             # 신규 매수
             new_avg_price = best["price"]
@@ -108,32 +140,30 @@ def run_crypto_bot():
                 investment_amount=investment_amount,
                 quantity=quantity,
             )
-            trade_type_msg = "🌱 [신규 매수]"
+            
+            format_price = f"{new_avg_price:,.0f}"
+            format_target = f"{target_price:,.0f}"
 
-        format_price = f"{new_avg_price:,.0f}"
-        format_target = f"{target_price:,.0f}"
+            beginner_reason = translate_to_beginner(
+                symbol=best["name"],
+                current_price=format_price,
+                target_price=format_target,
+                reason_data=best["internal_reason"],
+                market_type="코인",
+            )
+            combined_reason = f"🧐 전문가 의견:\n{ai_reason}\n\n🐣 초보자 요약:\n{beginner_reason}"
 
-        beginner_reason = translate_to_beginner(
-            symbol=best["name"],
-            current_price=format_price,
-            target_price=format_target,
-            reason_data=best["internal_reason"],
-            market_type="코인",
-        )
-
-        combined_reason = f"🧐 전문가 의견:\n{ai_reason}\n\n🐣 초보자 요약:\n{beginner_reason}"
-
-        msg = format_buy_recommendation(
-            market_type="코인",
-            symbol=trade_type_msg + " " + best["name"],
-            current_price=new_avg_price,
-            target_price=target_price,
-            stop_loss=stop_loss,
-            ai_comment=combined_reason,
-            investment_amount=investment_amount,
-            quantity=quantity,
-            currency="원",
-        )
+            msg = format_buy_recommendation(
+                market_type="코인",
+                symbol="🌱 [신규 매수] " + best["name"],
+                current_price=new_avg_price,
+                target_price=target_price,
+                stop_loss=stop_loss,
+                ai_comment=combined_reason,
+                investment_amount=investment_amount,
+                quantity=quantity,
+                currency="원",
+            )
 
         send_telegram_message(msg, bot_type="crypto")
         print(f"[Crypto] {best['name']} 매수 처리 완료.")

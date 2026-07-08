@@ -41,7 +41,8 @@ def run_crypto_bot():
             break
             
         ai_eval_count += 1
-        ai_score, ai_reason, ai_ratio = get_ai_score(best, "코인")
+        # AI 엔진에 raw 지표 통째로 전달
+        ai_score, ai_reason, ai_ratio = get_ai_score(best, "코인", "CRYPTO")
         
         print(f" -> AI 점수: {ai_score}점 / 사유: {ai_reason} / 권장비중: {int(ai_ratio*100)}%")
         best['score'] += ai_score

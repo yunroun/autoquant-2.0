@@ -45,10 +45,13 @@ def get_active_trades():
         print(f"[DB Error] get_active_trades failed: {e}")
         return []
 
-def get_sold_trades(limit=10):
+def get_sold_trades(limit=10, market=None):
     try:
         supabase = get_supabase()
-        response = supabase.table("trades").select("*").eq("status", "sold").order("sell_time", desc=True).limit(limit).execute()
+        query = supabase.table("trades").select("*").eq("status", "sold")
+        if market:
+            query = query.eq("market", market)
+        response = query.order("sell_time", desc=True).limit(limit).execute()
         return response.data
     except Exception as e:
         print(f"[DB Error] get_sold_trades failed: {e}")

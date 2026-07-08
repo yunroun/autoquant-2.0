@@ -7,7 +7,7 @@ from google import genai
 from infra import db_client
 from ai.news_fetcher import get_latest_news, get_crypto_fear_greed_index
 
-def get_ai_score(best_candidate, market_type):
+def get_ai_score(best_candidate, market_type, db_market=None):
     """
     Gemini AI에게 종목의 기술적 지표(Raw Data)를 전달하여 1~10점 사이의 AI 매력도 점수와 짧은 코멘트를 받아옵니다.
     """
@@ -78,7 +78,7 @@ def get_ai_score(best_candidate, market_type):
     except Exception as e:
         print(f"[Deep Learning Error] {e}")
 
-    recent_sold = db_client.get_sold_trades(limit=10)
+    recent_sold = db_client.get_sold_trades(limit=10, market=db_market)
     loss_count = 0
     total_count = len(recent_sold)
     for t in recent_sold:
@@ -88,9 +88,10 @@ def get_ai_score(best_candidate, market_type):
             loss_count += 1
             
     reflection_prompt = ""
-    if total_count > 0:
+    # 최소 3개 이상의 매매 기록이 쌓였을 때만 자가 반성 로직 발동 (표본 부족으로 인한 조기 쫄보 모드 방지)
+    if total_count >= 3:
         loss_rate = (loss_count / total_count) * 100
-        reflection_prompt = f"\n[AI 자가 반성 데이터]\n- 최근 {total_count}번의 매매 중 {loss_count}번({loss_rate:.1f}%)이 손실로 마감되었습니다.\n"
+        reflection_prompt = f"\n[AI 자가 반성 데이터]\n- 최근 {total_count}번의 {market_type} 매매 중 {loss_count}번({loss_rate:.1f}%)이 손실로 마감되었습니다.\n"
         if loss_rate >= 50:
             reflection_prompt += "- 경고: 최근 손실률이 높습니다. 시장이 하락장이거나 변동성이 극심할 수 있습니다. 매수 기준을 매우 엄격하게 잡고, 조금이라도 위험해 보이면 점수를 대폭 낮추세요.\n"
         elif loss_rate <= 20:

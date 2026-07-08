@@ -45,7 +45,8 @@ def run_stock_bot():
             
         ai_eval_count += 1
         # AI 엔진에 raw 지표 통째로 전달
-        ai_score, ai_reason, ai_ratio = get_ai_score(best, "주식")
+        db_market_type = best.get("market") # "KR" or "US"
+        ai_score, ai_reason, ai_ratio = get_ai_score(best, "주식", db_market_type)
         
         print(f" -> AI 점수: {ai_score}점 / 사유: {ai_reason} / 권장비중: {int(ai_ratio*100)}%")
         best['score'] += ai_score

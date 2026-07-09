@@ -10,6 +10,14 @@ from infra import db_client
 
 
 def run_crypto_bot():
+    from market.crypto_market import get_btc_trend_multiplier
+    btc_multiplier = get_btc_trend_multiplier()
+    
+    if btc_multiplier < 1.0:
+        print(f"[Crypto Regime] 비트코인 역배열 하락장 감지! 리스크 관리를 위해 투자 비중을 {int(btc_multiplier*100)}%로 축소합니다.")
+    else:
+        print(f"[Crypto Regime] 비트코인 정배열 상승장. 기본 비중(100%)으로 투자를 진행합니다.")
+
     candidates = get_crypto_candidates()
 
     if not candidates:
@@ -55,7 +63,8 @@ def run_crypto_bot():
         atr = best.get("atr", best["price"] * 0.05)  
         
         # AI가 결정한 비중에 따른 투자 금액 조절 (Dynamic Position Sizing)
-        investment_amount = config.INVEST_AMOUNT_KRW * ai_ratio
+        # 여기에 비트코인 추세 배율(btc_multiplier)을 추가 적용
+        investment_amount = config.INVEST_AMOUNT_KRW * ai_ratio * btc_multiplier
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]

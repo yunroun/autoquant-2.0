@@ -49,6 +49,30 @@ def get_current_crypto_price(ticker):
         print(f"[Crypto API Error] get_current_crypto_price failed for {ticker}: {e}")
     return 0.0
 
+def get_btc_trend_multiplier():
+    """비트코인의 현재 일봉(EMA20) 추세를 파악하여 코인 투자 배율을 반환 (상승장 1.0, 하락장 0.3)"""
+    try:
+        url = f"{config.UPBIT_API_URL}/candles/days?market=KRW-BTC&count=30"
+        res = requests.get(url, timeout=5)
+        if not res.ok:
+            return 1.0
+        
+        data = res.json()
+        df = pd.DataFrame(data)
+        df = df.iloc[::-1].reset_index(drop=True)
+        df['close'] = pd.to_numeric(df['trade_price'])
+        
+        # EMA 20 계산
+        ema20 = df['close'].ewm(span=20, adjust=False).mean().iloc[-1]
+        current_price = df['close'].iloc[-1]
+        
+        if current_price > ema20:
+            return 1.0  # 상승장: 100% 투자
+        else:
+            return 0.3  # 하락장: 30% 축소
+    except Exception as e:
+        print(f"[Crypto BTC Trend Error] {e}")
+        return 1.0
 
 def get_crypto_candidates():
     markets = get_top_volume_coins()

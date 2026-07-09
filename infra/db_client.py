@@ -157,8 +157,6 @@ def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS"):
         supabase.table("ai_logs").insert({
             "ticker": ticker,
             "message": reasoning,
-            "reasoning": reasoning,
-            "decision": decision,
             "score": score,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }).execute()

@@ -57,6 +57,29 @@ def get_sold_trades(limit=10, market=None):
         print(f"[DB Error] get_sold_trades failed: {e}")
         return []
 
+def get_portfolio_value():
+    """
+    가상 투자 총 자산을 계산합니다.
+    총 자산 = 초기 시드머니 + 누적 실현 손익(Realized PnL)
+    이 값을 기반으로 고정 비율(%) 포지션 사이징이 작동합니다.
+    """
+    try:
+        supabase = get_supabase()
+        sold = supabase.table("trades").select("buy_price,sell_price,quantity").eq("status", "sold").execute().data
+        
+        realized_pnl = 0
+        for t in sold:
+            buy_p = float(t.get("buy_price", 0))
+            sell_p = float(t.get("sell_price", 0))
+            qty = float(t.get("quantity", 0))
+            realized_pnl += (sell_p - buy_p) * qty
+        
+        portfolio_value = config.INITIAL_VIRTUAL_BUDGET + realized_pnl
+        return max(portfolio_value, config.INITIAL_VIRTUAL_BUDGET * 0.1)  # 최소 시드의 10%는 보장 (0원 방지)
+    except Exception as e:
+        print(f"[DB Error] get_portfolio_value failed: {e}")
+        return config.INITIAL_VIRTUAL_BUDGET
+
 def update_trade_sold(trade_id, sell_price, reason):
     try:
         supabase = get_supabase()

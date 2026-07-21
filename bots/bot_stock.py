@@ -19,6 +19,11 @@ def run_stock_bot():
         print("[Stock] 현재 열려있는 주식 시장이 없거나 추천할 만한 종목이 없습니다. (개장 시간 외)")
         return
 
+    # [고정 비율 포지션 사이징] 총 자산 대비 3%씩 투자
+    portfolio_value = db_client.get_portfolio_value()
+    base_position_krw = portfolio_value * config.POSITION_SIZE_PCT
+    print(f"[Portfolio] 현재 총 자산: {portfolio_value:,.0f}원 → 1회 기본 매수금: {base_position_krw:,.0f}원")
+
     all_candidates.sort(key=lambda x: x["score"], reverse=True)
     from ai.ai_engine import get_ai_score
 
@@ -60,10 +65,13 @@ def run_stock_bot():
         is_kr = best["market"] == "KR"
         market_str = "한국 주식" if is_kr else "미국 주식"
         currency = "원" if is_kr else "$"
-        base_amount = config.INVEST_AMOUNT_KRW if is_kr else config.INVEST_AMOUNT_USD
         
-        # 신규 매입할 금액 및 수량 (Dynamic Position Sizing)
-        investment_amount = base_amount * ai_ratio
+        # [고정 비율 포지션 사이징] 총 자산의 3%
+        # 미국 주식은 환율 변환 (1,350원/달러 기준)
+        if is_kr:
+            investment_amount = base_position_krw
+        else:
+            investment_amount = base_position_krw / 1350  # KRW → USD 변환
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
@@ -97,8 +105,8 @@ def run_stock_bot():
             new_avg_price = new_inv / new_qty
             
             # 새로운 평단가 기준으로 목표가/손절가 재계산
-            target_price = new_avg_price + (atr * 2.0)
-            stop_loss = new_avg_price - (atr * 1.5)
+            target_price = new_avg_price + (atr * config.ATR_TAKE_PROFIT_MULT)
+            stop_loss = new_avg_price - (atr * config.ATR_STOP_LOSS_MULT)
             
             # 기존 거래의 데이터
             old_target = float(existing_trade.get("target_price", 0))
@@ -144,8 +152,8 @@ def run_stock_bot():
         else:
             # 신규 매수
             new_avg_price = best["price"]
-            target_price = best["price"] + (atr * 2.0)
-            stop_loss = best["price"] - (atr * 1.5)
+            target_price = best["price"] + (atr * config.ATR_TAKE_PROFIT_MULT)
+            stop_loss = best["price"] - (atr * config.ATR_STOP_LOSS_MULT)
             
             db_client.insert_trade(
                 market=best["market"],

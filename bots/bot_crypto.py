@@ -13,6 +13,11 @@ def run_crypto_bot():
     from market.crypto_market import get_btc_trend_multiplier
     btc_multiplier = get_btc_trend_multiplier()
     
+    # [고정 비율 포지션 사이징] 총 자산 대비 3%씩 투자
+    portfolio_value = db_client.get_portfolio_value()
+    base_position = portfolio_value * config.POSITION_SIZE_PCT
+    print(f"[Portfolio] 현재 총 자산: {portfolio_value:,.0f}원 → 1회 기본 매수금: {base_position:,.0f}원")
+    
     if btc_multiplier < 1.0:
         print(f"[Crypto Regime] 비트코인 역배열 하락장 감지! 리스크 관리를 위해 투자 비중을 {int(btc_multiplier*100)}%로 축소합니다.")
     else:
@@ -62,9 +67,9 @@ def run_crypto_bot():
 
         atr = best.get("atr", best["price"] * 0.05)  
         
-        # AI가 결정한 비중에 따른 투자 금액 조절 (Dynamic Position Sizing)
-        # 여기에 비트코인 추세 배율(btc_multiplier)을 추가 적용
-        investment_amount = config.INVEST_AMOUNT_KRW * ai_ratio * btc_multiplier
+        # [고정 비율 포지션 사이징] 총 자산의 3% × 비트코인 추세 배율
+        # AI 비중(ai_ratio)은 매수/패스 판단에만 사용, 투자금 크기는 균등하게 고정
+        investment_amount = base_position * btc_multiplier
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
@@ -97,8 +102,8 @@ def run_crypto_bot():
             new_avg_price = new_inv / new_qty
             
             # 새로운 평단가 기준으로 목표가/손절가 재계산
-            target_price = new_avg_price + (atr * 2.0)
-            stop_loss = new_avg_price - (atr * 1.5)
+            target_price = new_avg_price + (atr * config.ATR_TAKE_PROFIT_MULT)
+            stop_loss = new_avg_price - (atr * config.ATR_STOP_LOSS_MULT)
             
             # 기존 거래의 데이터
             old_target = float(existing_trade.get("target_price", 0))
@@ -144,8 +149,8 @@ def run_crypto_bot():
         else:
             # 신규 매수
             new_avg_price = best["price"]
-            target_price = best["price"] + (atr * 2.0)
-            stop_loss = best["price"] - (atr * 1.5)
+            target_price = best["price"] + (atr * config.ATR_TAKE_PROFIT_MULT)
+            stop_loss = best["price"] - (atr * config.ATR_STOP_LOSS_MULT)
             
             db_client.insert_trade(
                 market="CRYPTO",

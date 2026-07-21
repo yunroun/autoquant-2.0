@@ -28,12 +28,24 @@ CRYPTO_TELEGRAM_CHAT_ID = os.environ.get("CRYPTO_TELEGRAM_CHAT_ID", "")
 # ==========================================
 # 2. 가상 투자 기본 설정 (Virtual Investment Settings)
 # ==========================================
-# 1회 매수 시 투입할 가상 금액
+# 가상 투자 초기 시드머니
+INITIAL_VIRTUAL_BUDGET = 10000000  # 1,000만 원
+
+# 1회 매수 시 투입 비율 (총 자산 대비 고정 비율 포지션 사이징)
+# 총 자산이 1,000만 원이면 → 1회 매수금 = 30만 원
+# 총 자산이 800만 원으로 줄면 → 1회 매수금 = 24만 원 (자동 방어)
+POSITION_SIZE_PCT = 0.03  # 총 자산의 3%
+
+# 레거시 (물타기 한도 계산용 폴백)
 INVEST_AMOUNT_KRW = 1000000  # 100만 원
 INVEST_AMOUNT_USD = 1000     # 1,000 달러
 
 # 단일 종목 최대 물타기 허용 횟수 (블랙홀 방어)
 MAX_ADDITIONAL_BUYS = 3
+
+# ATR 기반 목표가/손절가 배수
+ATR_TAKE_PROFIT_MULT = 2.0   # 목표가 = 매수가 + ATR × 2.0
+ATR_STOP_LOSS_MULT = 1.0     # 손절가 = 매수가 - ATR × 1.0 (기존 1.5에서 축소)
 
 # ==========================================
 # 3. 투자 대상 종목 (Target Markets)

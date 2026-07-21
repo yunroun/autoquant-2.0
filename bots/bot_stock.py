@@ -38,7 +38,7 @@ def run_stock_bot():
             print("[Stock] 최대 주식 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
             break
             
-        if best["score"] < 8:
+        if best["score"] < 10:
             print(f"[Stock] {best['name']} 기술적 점수 미달({best['score']}점). 이후 종목 탐색 종료.")
             break
             
@@ -57,7 +57,7 @@ def run_stock_bot():
         best['score'] += ai_score
         best['internal_reason'] += f" | [AI 딥러닝 판단] {ai_reason} (+{ai_score}점, 권장비중 {int(ai_ratio*100)}%)"
 
-        if best["score"] < 12 or ai_ratio <= 0.0:
+        if best["score"] < 14 or ai_ratio <= 0.0:
             print(f"[Stock] 최종 점수 미달({best['score']}점) 또는 AI 투자 거절(비중 0%). {best['name']} 패스합니다.")
             continue
 

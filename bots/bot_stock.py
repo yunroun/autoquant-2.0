@@ -27,6 +27,11 @@ def run_stock_bot():
     all_candidates.sort(key=lambda x: x["score"], reverse=True)
     from ai.ai_engine import get_ai_score
 
+    # [손절 후 재진입 금지] 최근 7일 내 손절된 종목 목록 로드
+    cooldown_tickers = db_client.get_cooldown_tickers()
+    if cooldown_tickers:
+        print(f"[Cooldown] 재진입 금지 종목: {cooldown_tickers}")
+
     # ---------------------------
     # 다중 매수 로직 (최대 10개 슬롯 제한)
     # ---------------------------
@@ -41,6 +46,12 @@ def run_stock_bot():
         if best["score"] < 10:
             print(f"[Stock] {best['name']} 기술적 점수 미달({best['score']}점). 이후 종목 탐색 종료.")
             break
+
+        # [손절 후 7일 쿨다운] 최근 손절된 종목은 재진입 차단
+        ticker_id_check = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
+        if ticker_id_check in cooldown_tickers:
+            print(f"[Cooldown] {best['name']} 재진입 금지 기간({config.COOLDOWN_DAYS}일) 중. 스킵합니다.")
+            continue
             
         print(f"\n[Stock] 1차 기술적 분석 합격: {best['name']} (점수: {best['score']}점). AI 분석을 시작합니다...")
         
@@ -106,7 +117,9 @@ def run_stock_bot():
             
             # 새로운 평단가 기준으로 목표가/손절가 재계산
             target_price = new_avg_price + (atr * config.ATR_TAKE_PROFIT_MULT)
-            stop_loss = new_avg_price - (atr * config.ATR_STOP_LOSS_MULT)
+            stop_loss_atr = new_avg_price - (atr * config.ATR_STOP_LOSS_MULT)
+            stop_loss_cap = new_avg_price * (1 - config.MAX_LOSS_PCT)
+            stop_loss = max(stop_loss_atr, stop_loss_cap)
             
             # 기존 거래의 데이터
             old_target = float(existing_trade.get("target_price", 0))
@@ -153,7 +166,9 @@ def run_stock_bot():
             # 신규 매수
             new_avg_price = best["price"]
             target_price = best["price"] + (atr * config.ATR_TAKE_PROFIT_MULT)
-            stop_loss = best["price"] - (atr * config.ATR_STOP_LOSS_MULT)
+            stop_loss_atr = best["price"] - (atr * config.ATR_STOP_LOSS_MULT)
+            stop_loss_cap = best["price"] * (1 - config.MAX_LOSS_PCT)
+            stop_loss = max(stop_loss_atr, stop_loss_cap)
             
             db_client.insert_trade(
                 market=best["market"],

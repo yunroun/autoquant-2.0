@@ -80,6 +80,30 @@ def get_portfolio_value():
         print(f"[DB Error] get_portfolio_value failed: {e}")
         return config.INITIAL_VIRTUAL_BUDGET
 
+def get_cooldown_tickers(days=None):
+    """
+    최근 N일 이내에 손절(손실 매도)된 종목의 티커 목록을 반환합니다.
+    이 목록에 있는 종목은 쿨다운 기간이 끝날 때까지 재매수를 차단합니다.
+    """
+    if days is None:
+        days = getattr(config, 'COOLDOWN_DAYS', 7)
+    try:
+        supabase = get_supabase()
+        from datetime import datetime, timezone, timedelta
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        
+        recent_sold = supabase.table("trades").select("ticker,buy_price,sell_price").eq("status", "sold").gte("sell_time", cutoff).execute().data
+        
+        cooldown_tickers = set()
+        for t in recent_sold:
+            if float(t.get("sell_price", 0)) < float(t.get("buy_price", 0)):
+                cooldown_tickers.add(t["ticker"])
+        
+        return cooldown_tickers
+    except Exception as e:
+        print(f"[DB Error] get_cooldown_tickers failed: {e}")
+        return set()
+
 def update_trade_sold(trade_id, sell_price, reason):
     try:
         supabase = get_supabase()

@@ -241,3 +241,29 @@ def mark_trade_as_learned(trade_id):
         supabase.table("trades").update({"is_learned": True}).eq("id", trade_id).execute()
     except Exception as e:
         print(f"[DB Error] mark_trade_as_learned failed: {e}")
+
+def update_peak_price(trade_id, peak_price):
+    """
+    1차 익절 후 최고가를 추적하여 DB에 저장합니다.
+    트레일링 스탑이 이 최고가를 기준으로 동적으로 조정됩니다.
+    """
+    try:
+        supabase = get_supabase()
+        supabase.table("trades").update({
+            "peak_price": peak_price
+        }).eq("id", trade_id).execute()
+    except Exception as e:
+        print(f"[DB Error] update_peak_price failed: {e}")
+
+def update_trade_stop_loss(trade_id, new_stop_loss):
+    """
+    동적 트레일링 스탑: 최고가가 갱신될 때마다 손절가도 함께 끌어올립니다.
+    """
+    try:
+        supabase = get_supabase()
+        supabase.table("trades").update({
+            "stop_loss": new_stop_loss
+        }).eq("id", trade_id).execute()
+    except Exception as e:
+        print(f"[DB Error] update_trade_stop_loss failed: {e}")
+

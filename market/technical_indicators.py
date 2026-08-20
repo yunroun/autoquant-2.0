@@ -51,6 +51,14 @@ def evaluate_score(current_price, ema20, ema50, ema120, rsi, macd_hist, atr):
     if current_price > ema20 > ema50 > ema120:
         score += 5
         reasons.append("강력한 상승 추세(정배열)")
+        # 눌림목 보너스 / 과열 패널티
+        distance_from_ema20 = (current_price - ema20) / ema20
+        if distance_from_ema20 <= 0.03:
+            score += 3
+            reasons.append("★ 눌림목 진입 적기 (EMA20 근접)")
+        elif distance_from_ema20 > 0.08:
+            score -= 2
+            reasons.append("⚠️ EMA20 대비 과열 (고점 추격 위험)")
     elif current_price > ema50:
         score += 2
         reasons.append("단기 반등 추세")

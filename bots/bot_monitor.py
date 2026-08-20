@@ -80,6 +80,9 @@ def check_active_trades():
             new_stop_loss = buy_price  # 손절가를 본전으로 올려서 최소 무손실 보장
             db_client.update_trade_add_position(trade_id, qty * 0.5, inv_amt * 0.5, buy_price, new_target, new_stop_loss)
             
+            # 최고가 추적 시작: 현재 1차 익절 가격을 초기 최고가로 기록
+            db_client.update_peak_price(trade_id, current_price)
+            
             msg = telegram_ui.format_partial_sell_notification(
                 market_type="코인" if market == "CRYPTO" else "주식",
                 symbol=name, 
@@ -94,9 +97,28 @@ def check_active_trades():
                 currency=currency
             )
             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
+        
+        elif already_partial_sold and not is_final_profit and not is_loss:
+            # === 동적 트레일링 스탑: 1차 익절 완료 후 남은 물량의 최고점 추적 ===
+            peak_price = float(trade.get('peak_price', 0))
+            if peak_price == 0:
+                peak_price = current_price  # peak_price 없으면 현재가로 초기화
+            
+            if current_price > peak_price:
+                # 신고가 갱신! 최고가와 손절가를 함께 끌어올림
+                peak_price = current_price
+                db_client.update_peak_price(trade_id, peak_price)
+                
+                # 최고점 대비 5% 하락 지점을 새 손절가로 (단, 최소 본전 이상 보장)
+                trailing_stop = peak_price * 0.95
+                if trailing_stop > stop_loss:
+                    db_client.update_trade_stop_loss(trade_id, trailing_stop)
+                    print(f"[Trailing] {name} 신고가 {peak_price:,.0f} → 손절가 {trailing_stop:,.0f}로 상향")
             
         elif is_final_profit or is_loss:
             reason = "최종 목표가 도달 (전량 익절)" if is_final_profit else "안전 손절가 도달 (전량 손절)"
+            if already_partial_sold and is_loss:
+                reason = "트레일링 스탑 (최고점 대비 -5% 도달)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
             
             # 전량 매도

@@ -1,5 +1,6 @@
 import sys
 import os
+import time
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
@@ -7,6 +8,39 @@ from google import genai
 from infra import db_client
 from ai.news_fetcher import get_latest_news, get_crypto_fear_greed_index
 
+# ==========================================
+# Gemini API 공통 호출 래퍼 (429 Rate Limit 방어)
+# ==========================================
+# [무료 등급] 30초에 1회 호출 제한 → 429 에러 시 30초 대기 후 1회 재시도
+# [유료 전환 시] RETRY_WAIT_SECONDS를 1~5초로 줄이거나 이 함수를 통째로 제거하면 됩니다.
+RETRY_WAIT_SECONDS = 35  # 무료 등급 기준 (30초 + 여유 5초)
+MAX_RETRIES = 1           # 재시도 횟수 (무료: 1회, 유료: 2~3회로 늘려도 OK)
+
+def call_gemini_with_retry(prompt, temperature=0.5):
+    """
+    Gemini API를 호출하되, 429(Rate Limit) 에러 발생 시 대기 후 재시도합니다.
+    반환값: response.text (성공) 또는 None (실패)
+    """
+    client = genai.Client(api_key=config.GEMINI_API_KEY)
+    from google.genai import types
+
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            response = client.models.generate_content(
+                model='gemini-2.5-flash',
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=temperature)
+            )
+            return response.text.strip()
+        except Exception as e:
+            error_str = str(e)
+            if '429' in error_str and attempt < MAX_RETRIES:
+                print(f"[Gemini Rate Limit] 429 에러 감지. {RETRY_WAIT_SECONDS}초 대기 후 재시도... (시도 {attempt+1}/{MAX_RETRIES})")
+                time.sleep(RETRY_WAIT_SECONDS)
+            else:
+                print(f"[Gemini API Error] {e}")
+                return None
+    return None
 def get_ai_score(best_candidate, market_type, db_market=None):
     """
     Gemini AI에게 종목의 기술적 지표(Raw Data)를 전달하여 1~10점 사이의 AI 매력도 점수와 짧은 코멘트를 받아옵니다.
@@ -139,47 +173,52 @@ def get_ai_score(best_candidate, market_type, db_market=None):
     이유: [왜 그 점수를 주었는지 1문장으로 짧고 전문적으로 요약 (뉴스나 지표 내용 포함)]
     """
     
-    try:
-        client = genai.Client(api_key=config.GEMINI_API_KEY)
-        from google.genai import types
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.5,
-            )
-        )
-        text = response.text.strip().split('\n')
-        
-        # 파싱 방어 로직 (빈 줄 무시)
-        text = [line for line in text if line.strip() != ""]
-        
-        score_str = text[0].replace("점수:", "").strip() if len(text) > 0 else "0"
-        ratio_str = text[1].replace("비중:", "").strip() if len(text) > 1 else "50"
-        reason_str = text[2].replace("이유:", "").strip() if len(text) > 2 else "AI 분석 완료"
-        reason_str += dl_reason # 딥러닝 정보 덧뒤기
+    # [기존 직접 호출 코드 — 유료 전환 시 참고용]
+    # try:
+    #     client = genai.Client(api_key=config.GEMINI_API_KEY)
+    #     from google.genai import types
+    #     response = client.models.generate_content(
+    #         model='gemini-2.5-flash',
+    #         contents=prompt,
+    #         config=types.GenerateContentConfig(temperature=0.5)
+    #     )
+    #     text = response.text.strip().split('\n')
+    # except Exception as e:
+    #     print(f"[AI Engine Error] {e}")
+    #     return 0, "AI 분석 중 오류가 발생했습니다.", 0.5
 
-        
-        # 숫자 추출 방어 로직
-        score_digits = ''.join(filter(str.isdigit, score_str))
-        score = int(score_digits) if score_digits else 0
-        if score > 10: score = 10
-        if score < 0: score = 0
-        
-        ratio_digits = ''.join(filter(str.isdigit, ratio_str))
-        ai_ratio = float(ratio_digits) / 100.0 if ratio_digits else 0.5
-        if ai_ratio > 1.0: ai_ratio = 1.0
-        if ai_ratio < 0.0: ai_ratio = 0.0
-        
-        # [AI 로그 저장]
-        decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
-        db_client.insert_ai_log(ticker, reason_str, score, decision)
-            
-        return score, reason_str, ai_ratio
-        
-    except Exception as e:
-        print(f"[AI Engine Error] {e}")
+    # [무료 등급 대응] 429 에러 시 30초 대기 후 재시도하는 래퍼 사용
+    raw_response = call_gemini_with_retry(prompt, temperature=0.5)
+    if raw_response is None:
         return 0, "AI 분석 중 오류가 발생했습니다. (방어적 매수 50% 전환)", 0.5
+    
+    text = raw_response.split('\n')
+    
+    # 파싱 방어 로직 (빈 줄 무시)
+    text = [line for line in text if line.strip() != ""]
+    
+    score_str = text[0].replace("점수:", "").strip() if len(text) > 0 else "0"
+    ratio_str = text[1].replace("비중:", "").strip() if len(text) > 1 else "50"
+    reason_str = text[2].replace("이유:", "").strip() if len(text) > 2 else "AI 분석 완료"
+    reason_str += dl_reason # 딥러닝 정보 덧붙이기
+
+    
+    # 숫자 추출 방어 로직
+    score_digits = ''.join(filter(str.isdigit, score_str))
+    score = int(score_digits) if score_digits else 0
+    if score > 10: score = 10
+    if score < 0: score = 0
+    
+    ratio_digits = ''.join(filter(str.isdigit, ratio_str))
+    ai_ratio = float(ratio_digits) / 100.0 if ratio_digits else 0.5
+    if ai_ratio > 1.0: ai_ratio = 1.0
+    if ai_ratio < 0.0: ai_ratio = 0.0
+    
+    # [AI 로그 저장]
+    decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
+    db_client.insert_ai_log(ticker, reason_str, score, decision)
+        
+    return score, reason_str, ai_ratio
 
 def evaluate_breaking_news(ticker, news_headlines):
     """
@@ -209,25 +248,33 @@ def evaluate_breaking_news(ticker, news_headlines):
     이유: [왜 긴급 속보인지 1문장으로 요약]
     """
     
-    try:
-        client = genai.Client(api_key=config.GEMINI_API_KEY)
-        from google.genai import types
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.1)
-        )
-        text = response.text.strip().split('\n')
-        text = [line for line in text if line.strip() != ""]
-        
-        is_urgent_str = text[0].replace("긴급:", "").strip().upper() if len(text) > 0 else "NO"
-        reason = text[1].replace("이유:", "").strip() if len(text) > 1 else ""
-        
-        is_urgent = "YES" in is_urgent_str
-        return is_urgent, reason
-    except Exception as e:
-        print(f"[News Evaluation Error] {e}")
+    # [기존 직접 호출 코드 — 유료 전환 시 참고용]
+    # try:
+    #     client = genai.Client(api_key=config.GEMINI_API_KEY)
+    #     from google.genai import types
+    #     response = client.models.generate_content(
+    #         model='gemini-2.5-flash',
+    #         contents=prompt,
+    #         config=types.GenerateContentConfig(temperature=0.1)
+    #     )
+    #     text = response.text.strip().split('\n')
+    # except Exception as e:
+    #     print(f"[News Evaluation Error] {e}")
+    #     return False, ""
+
+    # [무료 등급 대응] 429 에러 시 30초 대기 후 재시도하는 래퍼 사용
+    raw_response = call_gemini_with_retry(prompt, temperature=0.1)
+    if raw_response is None:
         return False, ""
+    
+    text = raw_response.split('\n')
+    text = [line for line in text if line.strip() != ""]
+    
+    is_urgent_str = text[0].replace("긴급:", "").strip().upper() if len(text) > 0 else "NO"
+    reason = text[1].replace("이유:", "").strip() if len(text) > 1 else ""
+    
+    is_urgent = "YES" in is_urgent_str
+    return is_urgent, reason
 
 if __name__ == "__main__":
     # Test Run

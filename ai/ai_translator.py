@@ -4,6 +4,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
 from google import genai
+from ai.ai_engine import call_gemini_with_retry
 
 def _get_genai_client():
     api_key = config.GEMINI_API_KEY
@@ -35,19 +36,24 @@ def translate_to_beginner(symbol, current_price, target_price, reason_data, mark
     말투는 친절하고 밝은 "~해요", "~습니다" 체를 사용해주세요. 이모지도 1개 정도 넣어주세요.
     """
 
-    try:
-        from google.genai import types
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                temperature=0.5,
-            )
-        )
-        return response.text.strip()
-    except Exception as e:
-        print(f"AI Translator Error: {e}")
+    # [기존 직접 호출 코드 — 유료 전환 시 참고용]
+    # try:
+    #     from google.genai import types
+    #     response = client.models.generate_content(
+    #         model='gemini-2.5-flash',
+    #         contents=prompt,
+    #         config=types.GenerateContentConfig(temperature=0.5)
+    #     )
+    #     return response.text.strip()
+    # except Exception as e:
+    #     print(f"AI Translator Error: {e}")
+    #     return "최근 사람들의 관심이 많이 몰리고 있어서 지금이 좋은 기회로 보여요! 🚀"
+
+    # [무료 등급 대응] 429 에러 시 30초 대기 후 재시도하는 래퍼 사용
+    result = call_gemini_with_retry(prompt, temperature=0.5)
+    if result is None:
         return "최근 사람들의 관심이 많이 몰리고 있어서 지금이 좋은 기회로 보여요! 🚀"
+    return result
 
 def diagnose_holdings(symbol, current_price, entry_price, pnl_pct):
     """
@@ -69,11 +75,21 @@ def diagnose_holdings(symbol, current_price, entry_price, pnl_pct):
     수익률이 양수이면 축하/격려의 말을, 음수이면 위로와 희망적인 말을 해주세요.
     """
 
-    try:
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=prompt,
-        )
-        return response.text.strip()
-    except Exception as e:
-        return "현재 시장의 흐름을 지켜보며 모니터링 중입니다. 🧐"
+    # [기존 직접 호출 코드 — 유료 전환 시 참고용]
+    # try:
+    #     response = client.models.generate_content(
+    #         model='gemini-2.5-flash',
+    #         contents=prompt,
+    #     )
+    #     return response.text.strip()
+    # except Exception as e:
+    #     return "현재 시장의 흐름을 지켜보며 모니터링 중입니다. 🧐"
+
+    # [무료 등급 대응] 429 에러 시 30초 대기 후 재시도하는 래퍼 사용
+    result = call_gemini_with_retry(prompt, temperature=0.7)
+    if result is None:
+        if pnl_pct > 0:
+            return "수익이 잘 나고 있어요! 조금 더 지켜봐도 좋겠습니다. 😊"
+        else:
+            return "잠시 쉬어가는 구간이네요. 너무 걱정 마세요! 😅"
+    return result

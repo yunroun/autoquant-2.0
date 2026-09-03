@@ -11,21 +11,35 @@ from ai.news_fetcher import get_latest_news, get_crypto_fear_greed_index
 # ==========================================
 # Gemini API 공통 호출 래퍼 (429 Rate Limit 방어)
 # ==========================================
-# [무료 등급] 30초에 1회 호출 제한 → 429 에러 시 30초 대기 후 1회 재시도
-# [유료 전환 시] RETRY_WAIT_SECONDS를 1~5초로 줄이거나 이 함수를 통째로 제거하면 됩니다.
-RETRY_WAIT_SECONDS = 35  # 무료 등급 기준 (30초 + 여유 5초)
-MAX_RETRIES = 1           # 재시도 횟수 (무료: 1회, 유료: 2~3회로 늘려도 OK)
+# [무료 등급] 30초에 1회 호출 제한
+# [기존 방식] 429 에러 발생 후 35초 대기 → 재시도 (주식 봇처럼 연속 호출 시 실패 가능)
+# [현재 방식] 호출 전에 마지막 호출로부터 30초가 지났는지 확인 → 안 지났으면 먼저 대기
+# [유료 전환 시] MIN_CALL_INTERVAL을 1~5초로 줄이거나 이 함수를 통째로 제거하면 됩니다.
+MIN_CALL_INTERVAL = 32  # 무료 등급 기준 (30초 + 여유 2초)
+MAX_RETRIES = 1          # 만약을 위한 재시도 (보통 안 쓰임)
+_last_call_time = 0      # 마지막 Gemini 호출 시각 (Unix timestamp)
 
 def call_gemini_with_retry(prompt, temperature=0.5):
     """
-    Gemini API를 호출하되, 429(Rate Limit) 에러 발생 시 대기 후 재시도합니다.
+    Gemini API를 호출하되, 무료 등급 속도 제한(30초/1회)을 사전에 방어합니다.
+    - 마지막 호출로부터 MIN_CALL_INTERVAL초가 안 지났으면 먼저 대기
+    - 그래도 429 에러가 나면 1회 재시도
     반환값: response.text (성공) 또는 None (실패)
     """
+    global _last_call_time
     client = genai.Client(api_key=config.GEMINI_API_KEY)
     from google.genai import types
 
+    # [사전 대기] 마지막 호출 이후 충분한 시간이 지나지 않았으면 기다림
+    elapsed = time.time() - _last_call_time
+    if elapsed < MIN_CALL_INTERVAL:
+        wait_time = MIN_CALL_INTERVAL - elapsed
+        print(f"[Gemini Rate Limit] 호출 간격 보장을 위해 {wait_time:.0f}초 대기 중...")
+        time.sleep(wait_time)
+
     for attempt in range(MAX_RETRIES + 1):
         try:
+            _last_call_time = time.time()
             response = client.models.generate_content(
                 model='gemini-2.5-flash',
                 contents=prompt,
@@ -35,8 +49,9 @@ def call_gemini_with_retry(prompt, temperature=0.5):
         except Exception as e:
             error_str = str(e)
             if '429' in error_str and attempt < MAX_RETRIES:
-                print(f"[Gemini Rate Limit] 429 에러 감지. {RETRY_WAIT_SECONDS}초 대기 후 재시도... (시도 {attempt+1}/{MAX_RETRIES})")
-                time.sleep(RETRY_WAIT_SECONDS)
+                print(f"[Gemini Rate Limit] 429 에러 감지. {MIN_CALL_INTERVAL}초 대기 후 재시도... (시도 {attempt+1}/{MAX_RETRIES})")
+                time.sleep(MIN_CALL_INTERVAL)
+                _last_call_time = time.time()
             else:
                 print(f"[Gemini API Error] {e}")
                 return None

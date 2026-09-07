@@ -8,11 +8,12 @@ from infra import db_client
 from market import crypto_market
 from market import stock_market
 from infra import telegram_ui
-from ai.ai_engine import evaluate_breaking_news
-from ai.news_fetcher import get_latest_news
+# [뉴스 비활성화] 자동 손절/트레일링이 리스크 관리를 대체하므로 뉴스 크롤링 중단
+# from ai.ai_engine import evaluate_breaking_news
+# from ai.news_fetcher import get_latest_news
 import config
 
-last_seen_headlines = {}
+# last_seen_headlines = {}  # [뉴스 비활성화]
 
 def check_active_trades():
     print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
@@ -202,8 +203,7 @@ def check_news_for_holdings():
         time.sleep(4)
 
 def start_monitor():
-    last_active_check = 0
-    last_news_check = 0
+    last_active_check = 0\n    # last_news_check = 0  # [뉴스 비활성화]
     while True:
         try:
             # 5초마다 긴급 매도 명령 감시
@@ -216,10 +216,10 @@ def start_monitor():
                 check_active_trades()
                 last_active_check = now
                 
-            # 15분(900초)마다 보유 종목 긴급 속보 감시
-            if now - last_news_check >= 900:
-                check_news_for_holdings()
-                last_news_check = now
+            # [뉴스 비활성화] 15분마다 보유 종목 긴급 속보 감시 — 자동 손절로 대체
+            # if now - last_news_check >= 900:
+            #     check_news_for_holdings()
+            #     last_news_check = now
                 
         except Exception as e:
             print(f"Error in monitor: {e}")

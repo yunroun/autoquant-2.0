@@ -6,7 +6,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from google import genai
 from infra import db_client
-from ai.news_fetcher import get_latest_news, get_crypto_fear_greed_index
+# [뉴스 비활성화] 자동 손절/트레일링이 리스크 관리를 대체하므로 뉴스 크롤링 중단
+# from ai.news_fetcher import get_latest_news, get_crypto_fear_greed_index
 
 # ==========================================
 # Gemini API 공통 호출 래퍼 (429 Rate Limit 방어)
@@ -162,30 +163,32 @@ def get_ai_score(best_candidate, market_type, db_market=None):
     - ATR (시장 변동성): {atr:.2f}
     """
     
-    # [Phase 4: 실시간 뉴스 및 감성 데이터 통합]
-    try:
-        raw_ticker = ticker.split("(")[-1].replace(")", "").strip() if "(" in ticker else ticker
-        recent_news = get_latest_news(raw_ticker, market_type)
-        news_str = "\n    ".join([f"{idx+1}. {n}" for idx, n in enumerate(recent_news)])
-        
-        prompt += f"\n    [실시간 시장 및 뉴스 정보]\n"
-        if market_type == "코인":
-            fng = get_crypto_fear_greed_index()
-            prompt += f"    - {fng}\n"
-        prompt += f"    - 최근 뉴스 헤드라인:\n    {news_str}\n"
-        prompt += f"    \n    *주의사항*: 위 뉴스에 상장폐지, 해킹, 유의종목 지정, 대형 악재(블랙스완)가 포함되어 있다면 기술적 지표가 아무리 좋아도 비중을 0%로 거절하고 사유에 뉴스 악재를 명시하세요.\n"
-    except Exception as e:
-        print(f"[News Injection Error] {e}")
+    # [Phase 4: 실시간 뉴스 및 감성 데이터 통합 — 비활성화]
+    # 자동 손절(-7%)과 트레일링 스탑이 리스크를 관리하므로 뉴스 크롤링 중단.
+    # 뉴스 API 호출을 제거하여 Gemini 429 에러 방지 및 시스템 단순화.
+    # 재활성화 시 아래 주석을 해제하면 됩니다.
+    # try:
+    #     raw_ticker = ticker.split("(")[-1].replace(")", "").strip() if "(" in ticker else ticker
+    #     recent_news = get_latest_news(raw_ticker, market_type)
+    #     news_str = "\n    ".join([f"{idx+1}. {n}" for idx, n in enumerate(recent_news)])
+    #     prompt += f"\n    [실시간 시장 및 뉴스 정보]\n"
+    #     if market_type == "코인":
+    #         fng = get_crypto_fear_greed_index()
+    #         prompt += f"    - {fng}\n"
+    #     prompt += f"    - 최근 뉴스 헤드라인:\n    {news_str}\n"
+    #     prompt += f"    \n    *주의사항*: 위 뉴스에 상장폐지, 해킹, 유의종목 지정, 대형 악재(블랙스완)가 포함되어 있다면 기술적 지표가 아무리 좋아도 비중을 0%로 거절하고 사유에 뉴스 악재를 명시하세요.\n"
+    # except Exception as e:
+    #     print(f"[News Injection Error] {e}")
 
     prompt += f"""
-    위의 날것의 차트 지표, 딥러닝 예측 점수, 자가 반성 데이터, 실시간 뉴스 정보를 종합적으로 고려하여,
+    위의 날것의 차트 지표, 딥러닝 예측 점수, 자가 반성 데이터를 종합적으로 고려하여,
     이 종목이 단기적으로 강하게 상승할 가능성을 1~10점으로 평가하세요.
     또한 해당 리스크를 반영하여 10~100 사이의 숫자로 투자 권장 비중을 산정하세요.
     
     답변 형식은 반드시 아래와 같이 세 줄로 작성하세요:
     점수: [1~10 사이의 숫자만]
     비중: [10~100 사이의 숫자만, % 단위 생략]
-    이유: [왜 그 점수를 주었는지 1문장으로 짧고 전문적으로 요약 (뉴스나 지표 내용 포함)]
+    이유: [왜 그 점수를 주었는지 1문장으로 짧고 전문적으로 요약]
     """
     
     # [기존 직접 호출 코드 — 유료 전환 시 참고용]

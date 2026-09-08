@@ -556,7 +556,7 @@ function App() {
         </div>
       )}
 
-      {activeTab === 'live' && (
+      {(activeTab === 'live' || activeTab === 'virtual') && (
         <>
           {/* Control & Insights Grid */}
           <div className="stats-grid" style={{ marginBottom: '1.5rem' }}>

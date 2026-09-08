@@ -38,7 +38,7 @@ def get_balance(currency="KRW"):
     """
     특정 자산의 가용 잔고를 조회합니다.
     """
-    if not config.LIVE_TRADING:
+    if not config.UPBIT_ACCESS_KEY or not config.UPBIT_SECRET_KEY:
         return 0.0
 
     url = f"{config.UPBIT_API_URL}/accounts"
@@ -62,7 +62,7 @@ def get_total_krw_value():
     """
     업비트 계좌의 총 자산 평가액(KRW + 코인 현재가 환산)을 반환합니다.
     """
-    if not config.LIVE_TRADING:
+    if not config.UPBIT_ACCESS_KEY or not config.UPBIT_SECRET_KEY:
         return 0.0
 
     url = f"{config.UPBIT_API_URL}/accounts"

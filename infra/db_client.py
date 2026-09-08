@@ -200,6 +200,14 @@ def get_bot_settings():
         print(f"[DB Error] get_bot_settings failed: {e}")
     return {"global_pause": False, "paused_tickers": []}
 
+def update_live_capital(amount):
+    try:
+        supabase = get_supabase()
+        supabase.table("bot_settings").update({"live_capital": amount}).eq("id", 1).execute()
+    except Exception as e:
+        print(f"[DB Error] update_live_capital failed: {e}")
+
+
 def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS"):
     try:
         supabase = get_supabase()

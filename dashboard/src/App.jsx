@@ -326,12 +326,18 @@ function App() {
   })
 
   const remainingCash = Math.max(0, initialBudget + realizedPnL_KRW - totalInvestedKRW)
-  const actualTotalAssets = remainingCash + totalCurrentValueKRW
+  let actualTotalAssets = remainingCash + totalCurrentValueKRW
+  let displayRemainingCash = remainingCash
+
+  if (activeTab === 'live' && botSettings.live_capital && botSettings.live_capital > 0) {
+    actualTotalAssets = botSettings.live_capital
+    displayRemainingCash = Math.max(0, actualTotalAssets - totalCurrentValueKRW)
+  }
 
   assetPieData.push({
     name: 'CASH',
     fullName: '보유 현금 (예수금)',
-    value: remainingCash,
+    value: displayRemainingCash,
     color: '#94a3b8', 
     market: 'KRW'
   })

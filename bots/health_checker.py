@@ -42,6 +42,18 @@ def check_health():
                     else:
                         # 정상 작동 중이면 경고 타이머 초기화
                         pass
+                        
+            # 매 60초마다 업비트 실시간 자산 DB에 업데이트 (대시보드 연동용)
+            try:
+                import market.upbit_api as upbit_api
+                from infra.db_client import update_live_capital
+                
+                live_cap = upbit_api.get_total_krw_value()
+                if live_cap > 0:
+                    update_live_capital(live_cap)
+            except Exception as e:
+                print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 업비트 잔고 업데이트 실패: {e}")
+                
         except Exception as e:
             print(f"Health checker error: {e}")
             

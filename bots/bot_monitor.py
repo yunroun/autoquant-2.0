@@ -203,7 +203,8 @@ def check_news_for_holdings():
         time.sleep(4)
 
 def start_monitor():
-    last_active_check = 0\n    # last_news_check = 0  # [뉴스 비활성화]
+    last_active_check = 0
+    # last_news_check = 0  # [뉴스 비활성화]
     while True:
         try:
             # 5초마다 긴급 매도 명령 감시

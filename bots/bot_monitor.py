@@ -161,46 +161,45 @@ def check_pending_sells():
         telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
 def check_news_for_holdings():
-    active_trades = db_client.get_active_trades()
-    if not active_trades:
-        return
-        
-    for trade in active_trades:
-        ticker = trade['ticker']
-        market = trade['market']
-        name = trade.get('name', ticker)
-        
-        raw_ticker = ticker.split("(")[-1].replace(")", "").strip() if "(" in ticker else ticker
-        recent_news = get_latest_news(raw_ticker, "코인" if market == "CRYPTO" else "주식")
-        
-        if not recent_news or recent_news[0] == "최근 관련 뉴스가 없습니다.":
-            continue
-            
-        # 새로운 뉴스가 있는지 확인
-        current_titles = "\n".join(recent_news)
-        last_titles = last_seen_headlines.get(ticker, "")
-        
-        if current_titles != last_titles:
-            # 뉴스가 갱신되었을 때만 AI 판별 실행
-            print(f"[{ticker}] 새로운 뉴스 발견, AI 판별 중...")
-            is_urgent, reason = evaluate_breaking_news(raw_ticker, recent_news)
-            
-            if is_urgent:
-                print(f"[{ticker}] 🚨 긴급 속보 감지! 텔레그램 전송 중...")
-                msg = f"🚨 **[긴급 속보] {name}** 🚨\n\n"
-                msg += f"📰 **주요 뉴스:**\n"
-                for n in recent_news:
-                    msg += f"- {n}\n"
-                msg += f"\n🤖 **AI 판단:** {reason}\n"
-                msg += f"\n⚠️ 대형 호재이거나 치명적 악재일 수 있습니다. 대시보드에서 매도를 고려하세요!"
-                
-                telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
-            
-            # 마지막 본 뉴스 업데이트
-            last_seen_headlines[ticker] = current_titles
-            
-        # 구글 뉴스 스크래핑 및 AI API 과부하(디도스 의심) 방지를 위해 사람처럼 4초 쉬기
-        time.sleep(4)
+    # [뉴스 비활성화] 자동 손절/트레일링이 리스크 관리를 대체하므로 뉴스 크롤링 중단.
+    # 재활성화 시 아래 주석을 해제하고, 상단의 import도 함께 해제해야 합니다.
+    pass
+    # active_trades = db_client.get_active_trades()
+    # if not active_trades:
+    #     return
+    #     
+    # for trade in active_trades:
+    #     ticker = trade['ticker']
+    #     market = trade['market']
+    #     name = trade.get('name', ticker)
+    #     
+    #     raw_ticker = ticker.split("(")[-1].replace(")", "").strip() if "(" in ticker else ticker
+    #     recent_news = get_latest_news(raw_ticker, "코인" if market == "CRYPTO" else "주식")
+    #     
+    #     if not recent_news or recent_news[0] == "최근 관련 뉴스가 없습니다.":
+    #         continue
+    #         
+    #     current_titles = "\n".join(recent_news)
+    #     last_titles = last_seen_headlines.get(ticker, "")
+    #     
+    #     if current_titles != last_titles:
+    #         print(f"[{ticker}] 새로운 뉴스 발견, AI 판별 중...")
+    #         is_urgent, reason = evaluate_breaking_news(raw_ticker, recent_news)
+    #         
+    #         if is_urgent:
+    #             print(f"[{ticker}] 🚨 긴급 속보 감지! 텔레그램 전송 중...")
+    #             msg = f"🚨 **[긴급 속보] {name}** 🚨\n\n"
+    #             msg += f"📰 **주요 뉴스:**\n"
+    #             for n in recent_news:
+    #                 msg += f"- {n}\n"
+    #             msg += f"\n🤖 **AI 판단:** {reason}\n"
+    #             msg += f"\n⚠️ 대형 호재이거나 치명적 악재일 수 있습니다. 대시보드에서 매도를 고려하세요!"
+    #             
+    #             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
+    #         
+    #         last_seen_headlines[ticker] = current_titles
+    #         
+    #     time.sleep(4)
 
 def start_monitor():
     last_active_check = 0

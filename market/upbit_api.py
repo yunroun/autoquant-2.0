@@ -97,7 +97,9 @@ def get_total_krw_value():
         return total_krw
     except Exception as e:
         print(f"[Upbit API Exception] get_total_krw_value: {e}")
-        return 0.0def _get_order_status(order_uuid):
+        return 0.0
+
+def _get_order_status(order_uuid):
     """
     주문 상태를 조회하여 체결 정보를 반환합니다.
     """

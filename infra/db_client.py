@@ -30,7 +30,8 @@ def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, inves
             "investment_amount": investment_amount,
             "quantity": quantity,
             "status": "active",
-            "buy_time": datetime.now(timezone.utc).isoformat()
+            "buy_time": datetime.now(timezone.utc).isoformat(),
+            "is_live": getattr(config, 'LIVE_TRADING', False)
         }
         supabase.table("trades").insert(trade_data).execute()
     except Exception as e:
@@ -173,7 +174,8 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
             "buy_time": active_trade["buy_time"],
             "sell_price": sell_price,
             "sell_time": now,
-            "sell_reason": reason
+            "sell_reason": reason,
+            "is_live": active_trade.get("is_live", False)
         }
         supabase.table("trades").insert(sold_data).execute()
     except Exception as e:

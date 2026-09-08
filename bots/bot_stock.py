@@ -77,12 +77,13 @@ def run_stock_bot():
         market_str = "한국 주식" if is_kr else "미국 주식"
         currency = "원" if is_kr else "$"
         
-        # [고정 비율 포지션 사이징] 총 자산의 3%
+        # [AI 가치 기반 포지션 사이징]
+        # 매수 기준금(자산의 3%) × AI 권장 비중(0.0~1.0)
         # 미국 주식은 환율 변환 (1,350원/달러 기준)
         if is_kr:
-            investment_amount = base_position_krw
+            investment_amount = base_position_krw * ai_ratio
         else:
-            investment_amount = base_position_krw / 1350  # KRW → USD 변환
+            investment_amount = (base_position_krw * ai_ratio) / 1350  # KRW → USD 변환
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]

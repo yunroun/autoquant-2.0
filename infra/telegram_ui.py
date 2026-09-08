@@ -49,6 +49,11 @@ def send_telegram_message(message, bot_type="stock"):
     Sends a message via the Telegram Bot API.
     bot_type: 'crypto' or 'stock'
     """
+    # 실전/가상 꼬리표 달기
+    header = "💰 <b>[실전 투자]</b>\n" if getattr(config, 'LIVE_TRADING', False) else "🎮 <b>[가상 투자]</b>\n"
+    if "<b>[실전 투자]</b>" not in message and "<b>[가상 투자]</b>" not in message:
+        message = header + message
+
     if bot_type == "crypto":
         token = config.TELEGRAM_CRYPTO_BOT_TOKEN
         chat_id = config.CRYPTO_TELEGRAM_CHAT_ID

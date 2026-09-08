@@ -14,6 +14,13 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
 
+# 실전 투자(Real Trading) 스위치
+LIVE_TRADING = os.environ.get("LIVE_TRADING", "False").lower() == "true"
+
+# 업비트 실전 매매 API 키
+UPBIT_ACCESS_KEY = os.environ.get("UPBIT_ACCESS_KEY", "")
+UPBIT_SECRET_KEY = os.environ.get("UPBIT_SECRET_KEY", "")
+
 # ==========================================
 # 1. 텔레그램 봇 설정 (Telegram Bot Settings)
 # ==========================================

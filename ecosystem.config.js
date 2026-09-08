@@ -19,6 +19,16 @@ module.exports = {
       watch: false,
       max_memory_restart: '200M',
       log_date_format: 'YYYY-MM-DD HH:mm:ss'
+    },
+    {
+      name: 'health-checker',
+      script: './venv/bin/python',
+      args: 'bots/health_checker.py',
+      cwd: './',
+      autorestart: true,
+      watch: false,
+      max_memory_restart: '100M',
+      log_date_format: 'YYYY-MM-DD HH:mm:ss'
     }
   ]
 };

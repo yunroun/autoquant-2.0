@@ -15,8 +15,15 @@ def run_crypto_bot():
     
     # [고정 비율 포지션 사이징] 총 자산 대비 3%씩 투자
     portfolio_value = db_client.get_portfolio_value()
+    if getattr(config, 'LIVE_TRADING', False):
+        import market.upbit_api as upbit_api
+        live_portfolio = upbit_api.get_total_krw_value()
+        if live_portfolio > 0:
+            portfolio_value = live_portfolio
+            print(f"[Crypto] 실전 투자 모드: 업비트 실제 총 자산({live_portfolio:,.0f}원) 연동 완료!")
+    
     base_position = portfolio_value * config.POSITION_SIZE_PCT
-    print(f"[Portfolio] 현재 총 자산: {portfolio_value:,.0f}원 → 1회 기본 매수금: {base_position:,.0f}원")
+    print(f"[Portfolio] 현재 기준 총 자산: {portfolio_value:,.0f}원 → 1회 최대 매수금(3%): {base_position:,.0f}원")
     
     if btc_multiplier < 1.0:
         print(f"[Crypto Regime] 비트코인 역배열 하락장 감지! 리스크 관리를 위해 투자 비중을 {int(btc_multiplier*100)}%로 축소합니다.")
@@ -78,9 +85,9 @@ def run_crypto_bot():
 
         atr = best.get("atr", best["price"] * 0.05)  
         
-        # [고정 비율 포지션 사이징] 총 자산의 3% × 비트코인 추세 배율
-        # AI 비중(ai_ratio)은 매수/패스 판단에만 사용, 투자금 크기는 균등하게 고정
-        investment_amount = base_position * btc_multiplier
+        # [AI 가치 기반 포지션 사이징] 
+        # 매수 기준금(자산의 3%) × 비트코인 추세 배율 × AI 권장 비중(0.0~1.0)
+        investment_amount = base_position * btc_multiplier * ai_ratio
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
@@ -106,7 +113,23 @@ def run_crypto_bot():
             if old_inv + investment_amount > max_exposure:
                 print(f"[Crypto] {best['name']} 최대 물타기 허용 한도 도달! 더 이상 물을 타지 않고 존버(Hold) 모드에 돌입합니다.")
                 continue
+        
+        # ---------------------------
+        # [실전 매수 처리]
+        # ---------------------------
+        if config.LIVE_TRADING:
+            import market.upbit_api as upbit_api
+            success, actual_price, executed_vol, msg = upbit_api.buy_market_order(ticker_id, investment_amount)
+            if not success:
+                print(f"[Crypto] 실전 매수 실패로 DB 업데이트 건너뜀: {msg}")
+                continue
             
+            if actual_price > 0 and executed_vol > 0:
+                best["price"] = actual_price
+                investment_amount = actual_price * executed_vol
+                quantity = executed_vol
+
+        if existing_trade:
             # 이미 보유 중인 경우 -> 추가 매수(물타기) 계산
             new_qty = old_qty + quantity
             new_inv = old_inv + investment_amount

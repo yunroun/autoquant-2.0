@@ -278,8 +278,14 @@ function App() {
   }
 
   // --- Calculations ---
-  const activeTrades = trades.filter(t => t.status === 'active')
-  const soldTrades = trades
+  const filteredTrades = trades.filter(t => {
+    if (activeTab === 'live') return t.is_live === true;
+    if (activeTab === 'virtual') return !t.is_live;
+    return false;
+  });
+
+  const activeTrades = filteredTrades.filter(t => t.status === 'active')
+  const soldTrades = filteredTrades
     .filter(t => t.status === 'sold')
     .sort((a, b) => new Date(b.sell_time || b.buy_time) - new Date(a.sell_time || a.buy_time))
   
@@ -449,28 +455,34 @@ function App() {
         <button 
           onClick={() => setActiveTab('live')}
           style={{
-            background: 'transparent',
-            border: 'none',
+            background: 'transparent', border: 'none',
             color: activeTab === 'live' ? 'var(--accent-primary)' : 'var(--text-muted)',
             fontWeight: activeTab === 'live' ? 'bold' : 'normal',
-            fontSize: '1.1rem',
-            cursor: 'pointer',
-            padding: '0.5rem 1rem',
+            fontSize: '1.1rem', cursor: 'pointer', padding: '0.5rem 1rem',
             borderBottom: activeTab === 'live' ? '2px solid var(--accent-primary)' : 'none'
           }}
         >
-          📊 실시간 투자 대시보드
+          💰 실시간 실전 투자
+        </button>
+        <button 
+          onClick={() => setActiveTab('virtual')}
+          style={{
+            background: 'transparent', border: 'none',
+            color: activeTab === 'virtual' ? 'var(--accent-primary)' : 'var(--text-muted)',
+            fontWeight: activeTab === 'virtual' ? 'bold' : 'normal',
+            fontSize: '1.1rem', cursor: 'pointer', padding: '0.5rem 1rem',
+            borderBottom: activeTab === 'virtual' ? '2px solid var(--accent-primary)' : 'none'
+          }}
+        >
+          🎮 실시간 가상 투자
         </button>
         <button 
           onClick={() => setActiveTab('backtest')}
           style={{
-            background: 'transparent',
-            border: 'none',
+            background: 'transparent', border: 'none',
             color: activeTab === 'backtest' ? 'var(--accent-primary)' : 'var(--text-muted)',
             fontWeight: activeTab === 'backtest' ? 'bold' : 'normal',
-            fontSize: '1.1rem',
-            cursor: 'pointer',
-            padding: '0.5rem 1rem',
+            fontSize: '1.1rem', cursor: 'pointer', padding: '0.5rem 1rem',
             borderBottom: activeTab === 'backtest' ? '2px solid var(--accent-primary)' : 'none'
           }}
         >

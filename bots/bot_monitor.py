@@ -57,6 +57,13 @@ def check_active_trades():
         pnl = ((current_price - buy_price) / buy_price) * 100
         currency = "원" if market == "KR" or market == "CRYPTO" else "$"
         
+        # === 본전 스탑 (Breakeven Stop) ===
+        # 수익률이 5% 이상 도달했을 때 손절가가 매수가 미만이라면 매수가로 상향
+        if pnl >= 5.0 and stop_loss < buy_price:
+            db_client.update_trade_stop_loss(trade_id, buy_price)
+            stop_loss = buy_price
+            print(f"[Breakeven Stop] {name} 수익률 {pnl:.2f}% 도달 → 손절가를 본전({buy_price:,.0f})으로 상향하여 무손실 보장")
+
         # 1차 익절(50%) 조건: 현재가가 타겟가 도달 + 아직 분할매도를 안 한 상태
         already_partial_sold = trade.get('partial_sold', False)
         is_first_profit = (current_price >= target_price) and not already_partial_sold
@@ -72,6 +79,16 @@ def check_active_trades():
         if is_first_profit:
             reason = "1차 목표가 도달 (50% 분할 익절)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
+            
+            # [실전 매도 처리]
+            if config.LIVE_TRADING and market == "CRYPTO":
+                import market.upbit_api as upbit_api
+                success, actual_price, msg_api = upbit_api.sell_market_order(ticker, qty * 0.5)
+                if not success:
+                    print(f"[{ticker}] 실전 1차 익절 매도 실패: {msg_api}")
+                    continue
+                if actual_price > 0:
+                    current_price = actual_price
             
             # 50% 매도 처리
             db_client.update_trade_partial_sell(trade, current_price, reason, sold_ratio=0.5)
@@ -122,6 +139,17 @@ def check_active_trades():
                 reason = "트레일링 스탑 (최고점 대비 -5% 도달)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
             
+            # [실전 매도 처리]
+            if config.LIVE_TRADING and market == "CRYPTO":
+                import market.upbit_api as upbit_api
+                sell_qty = qty * 0.5 if already_partial_sold else qty
+                success, actual_price, msg_api = upbit_api.sell_market_order(ticker, sell_qty)
+                if not success:
+                    print(f"[{ticker}] 실전 전량 익/손절 매도 실패: {msg_api}")
+                    continue
+                if actual_price > 0:
+                    current_price = actual_price
+
             # 전량 매도
             db_client.update_trade_sold(trade_id, current_price, reason)
             
@@ -210,6 +238,13 @@ def start_monitor():
             check_pending_sells()
             
             now = time.time()
+            
+            # 하트비트 갱신 (헬스체커용)
+            try:
+                with open(".monitor_heartbeat", "w") as f:
+                    f.write(str(now))
+            except Exception as e:
+                pass
             
             # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신
             if now - last_active_check >= 60:

@@ -139,7 +139,6 @@ function App() {
 
   const fetchTrades = async () => {
     try {
-      setLoading(true)
       const { data, error } = await supabase
         .from('trades')
         .select('*')

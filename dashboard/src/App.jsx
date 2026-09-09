@@ -16,7 +16,7 @@ function App() {
 
   // New states for Ideas 1, 2, 3
   const [aiLogs, setAiLogs] = useState([])
-  const [botSettings, setBotSettings] = useState({ global_pause: false, paused_tickers: [] })
+  const [botSettings, setBotSettings] = useState({ global_pause: false, paused_tickers: [], live_capital: 0 })
   const [fng, setFng] = useState(null) // Fear and Greed
   
   // States for AI Backtesting Tab
@@ -70,7 +70,13 @@ function App() {
       if (logsData) setAiLogs(logsData) // Removed .reverse() to show newest first
 
       const { data: settingsData } = await supabase.from('bot_settings').select('*').eq('id', 1).single()
-      if (settingsData) setBotSettings({ global_pause: settingsData.global_pause, paused_tickers: settingsData.paused_tickers || [] })
+      if (settingsData) {
+        setBotSettings({ 
+          global_pause: settingsData.global_pause, 
+          paused_tickers: settingsData.paused_tickers || [],
+          live_capital: settingsData.live_capital || 0
+        })
+      }
     } catch (err) {
       console.error('Failed to fetch bot data:', err)
     }
@@ -179,7 +185,7 @@ function App() {
   // --- Handlers ---
   const toggleGlobalPause = async () => {
     const newPause = !botSettings.global_pause
-    setBotSettings({ ...botSettings, global_pause: newPause })
+    setBotSettings(prev => ({ ...prev, global_pause: newPause }))
     try {
       await supabase.from('bot_settings').update({ global_pause: newPause }).eq('id', 1)
     } catch (err) {
@@ -192,7 +198,7 @@ function App() {
     if (newTickers.includes(ticker)) newTickers = newTickers.filter(t => t !== ticker)
     else newTickers.push(ticker)
     
-    setBotSettings({ ...botSettings, paused_tickers: newTickers })
+    setBotSettings(prev => ({ ...prev, paused_tickers: newTickers }))
     try {
       await supabase.from('bot_settings').update({ paused_tickers: newTickers }).eq('id', 1)
     } catch (err) {
@@ -335,8 +341,8 @@ function App() {
   let actualTotalAssets = remainingCash + totalCurrentValueKRW
   let displayRemainingCash = remainingCash
 
-  if (activeTab === 'live' && botSettings.live_capital && botSettings.live_capital > 0) {
-    actualTotalAssets = botSettings.live_capital
+  if (activeTab === 'live') {
+    actualTotalAssets = (botSettings.live_capital !== undefined && botSettings.live_capital !== null) ? botSettings.live_capital : 0
     displayRemainingCash = Math.max(0, actualTotalAssets - totalCurrentValueKRW)
   }
 
@@ -669,12 +675,15 @@ function App() {
             {formatCurrency(actualTotalAssets, 'KR')}
             <span style={{ fontSize: '1rem', color: (totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) >= 0 ? 'var(--success)' : 'var(--danger)', marginLeft: '10px' }}>
               ({(totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) >= 0 ? '+' : ''}
-              {(((totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) / initialBudget) * 100).toFixed(2)}%)
+              {(activeTab === 'live' 
+                ? (actualTotalAssets > 0 ? (((totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) / actualTotalAssets) * 100).toFixed(2) : '0.00')
+                : (((totalCurrentValueKRW - totalInvestedKRW + realizedPnL_KRW) / initialBudget) * 100).toFixed(2)
+              )}%)
             </span>
           </div>
           <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
             <span>보유 가치: {formatCurrency(totalCurrentValueKRW, 'KR')}</span>
-            <span>현금: {formatCurrency(remainingCash, 'KR')}</span>
+            <span>현금: {formatCurrency(displayRemainingCash, 'KR')}</span>
           </div>
         </div>
 

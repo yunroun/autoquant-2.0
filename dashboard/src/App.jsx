@@ -156,39 +156,64 @@ function App() {
   }
 
   // Live Price Fetcher (Frontend Only, doesn't hit DB)
+  // Live Price Fetcher (WebSocket - No CORS, 100% Real-time)
+  const activeCryptoTickers = trades
+    .filter(t => t.status !== 'sold' && t.market === 'CRYPTO')
+    .map(t => t.ticker)
+    .sort()
+    .join(',');
+
   useEffect(() => {
-    const fetchLivePrices = async () => {
-      setTrades(prevTrades => {
-        const activeCryptos = prevTrades.filter(t => t.status !== 'sold' && t.market === 'CRYPTO');
-        if (activeCryptos.length === 0) return prevTrades;
-        
-        const markets = activeCryptos.map(t => t.ticker.startsWith('KRW-') ? t.ticker : `KRW-${t.ticker}`).join(',');
-        
-        fetch(`https://api.upbit.com/v1/ticker?markets=${markets}`)
-          .then(res => res.json())
-          .then(data => {
-            const priceMap = {};
-            data.forEach(item => {
-              const symbol = item.market.replace('KRW-', '');
-              priceMap[symbol] = item.trade_price;
-            });
-            
-            setTrades(currentTrades => currentTrades.map(t => {
-              if (t.status !== 'sold' && t.market === 'CRYPTO' && priceMap[t.ticker]) {
-                return { ...t, current_price: priceMap[t.ticker] };
-              }
-              return t;
-            }));
-          })
-          .catch(err => console.error('Live price fetch error:', err));
-          
-        return prevTrades;
-      });
+    let ws = null;
+    if (!activeCryptoTickers) return;
+
+    const codes = activeCryptoTickers.split(',').map(ticker => ticker.startsWith('KRW-') ? ticker : `KRW-${ticker}`);
+    
+    ws = new WebSocket('wss://api.upbit.com/websocket/v1');
+    ws.onopen = () => {
+      ws.send(JSON.stringify([
+        { ticket: "autoquant-dashboard" },
+        { type: "ticker", codes: codes }
+      ]));
     };
 
-    const interval = setInterval(fetchLivePrices, 3000); // 3초마다 갱신
-    return () => clearInterval(interval);
-  }, []);
+    ws.onmessage = async (event) => {
+      try {
+        let text;
+        if (event.data instanceof Blob) {
+          text = await event.data.text();
+        } else {
+          text = event.data;
+        }
+        
+        const data = JSON.parse(text);
+        if (data && data.code && data.trade_price) {
+          const symbol = data.code.replace('KRW-', '');
+          setTrades(currentTrades => {
+            let changed = false;
+            const newTrades = currentTrades.map(t => {
+              if (t.status !== 'sold' && t.market === 'CRYPTO' && t.ticker === symbol) {
+                if (t.current_price !== data.trade_price) {
+                  changed = true;
+                  return { ...t, current_price: data.trade_price };
+                }
+              }
+              return t;
+            });
+            return changed ? newTrades : currentTrades;
+          });
+        }
+      } catch (err) {
+        console.error("WS parse error:", err);
+      }
+    };
+
+    ws.onerror = (err) => console.error("Upbit WS error:", err);
+
+    return () => {
+      if (ws) ws.close();
+    };
+  }, [activeCryptoTickers]);
 
   // --- Handlers ---
   const toggleGlobalPause = async () => {

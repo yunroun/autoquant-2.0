@@ -27,7 +27,7 @@ module.exports = {
       cwd: './',
       autorestart: true,
       watch: false,
-      max_memory_restart: '100M',
+      max_memory_restart: '300M',
       log_date_format: 'YYYY-MM-DD HH:mm:ss'
     }
   ]

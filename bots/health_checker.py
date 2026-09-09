@@ -52,6 +52,7 @@ def check_health():
                         update_live_capital(live_cap)
                         last_reported_capital = live_cap
                         last_capital_sync = now
+                        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 업비트 자산 동기화 완료: {live_cap:,.0f}원")
             except Exception as e:
                 print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 업비트 잔고 업데이트 실패: {e}")
                 

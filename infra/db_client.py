@@ -215,6 +215,7 @@ def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS"):
             "ticker": ticker,
             "message": reasoning,
             "score": score,
+            "is_live": getattr(config, 'LIVE_TRADING', False),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }).execute()
     except Exception as e:

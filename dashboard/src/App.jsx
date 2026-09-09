@@ -284,6 +284,12 @@ function App() {
     return false;
   });
 
+  const filteredAiLogs = aiLogs.filter(log => {
+    if (activeTab === 'live') return log.is_live === true;
+    if (activeTab === 'virtual') return !log.is_live;
+    return false;
+  });
+
   const activeTrades = filteredTrades.filter(t => t.status === 'active')
   const soldTrades = filteredTrades
     .filter(t => t.status === 'sold')
@@ -633,10 +639,10 @@ function App() {
             <Brain size={16} /> AI 라이브 인사이트 (Live Insights)
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginTop: '0.5rem' }}>
-            {aiLogs.length === 0 ? (
+            {filteredAiLogs.length === 0 ? (
               <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>AI의 최근 판단 기록이 없습니다.</div>
             ) : (
-              aiLogs.map((log, i) => (
+              filteredAiLogs.map((log, i) => (
                 <div key={i} style={{ padding: '0.8rem', background: 'rgba(99, 102, 241, 0.05)', borderRadius: '8px', borderLeft: '3px solid var(--accent-primary)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                     <strong style={{ fontSize: '0.9rem' }}>{log.ticker} <span style={{ color: 'var(--text-muted)', fontWeight: 'normal', fontSize: '0.8rem' }}>({log.decision || (log.score >= 7 ? 'BUY' : log.score >= 4 ? 'HOLD' : 'SKIP')})</span></strong>

@@ -32,6 +32,12 @@ function App() {
     fetchBotData()
     fetchFearAndGreed()
 
+    // 5초마다 봇 설정 및 거래 내역 자동 폴링 (웹소켓 끊김/미지원 대비 100% 실시간 보장)
+    const interval = setInterval(() => {
+      fetchBotData()
+      fetchTrades()
+    }, 5000)
+
     const channel = supabase
       .channel('schema-db-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'trades' }, () => fetchTrades())
@@ -42,6 +48,7 @@ function App() {
       .subscribe()
 
     return () => {
+      clearInterval(interval)
       supabase.removeChannel(channel)
     }
   }, [])
@@ -94,8 +101,10 @@ function App() {
     }
   }
 
-  // Fetch backtest data when tab changes to backtest
+  // Fetch data when tab changes
   useEffect(() => {
+    fetchBotData()
+    fetchTrades()
     if (activeTab === 'backtest') {
       fetchBacktestData()
     }

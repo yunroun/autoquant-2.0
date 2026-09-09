@@ -231,6 +231,9 @@ def check_news_for_holdings():
 
 def start_monitor():
     last_active_check = 0
+    last_capital_check = 0
+    last_reported_capital = None
+    last_capital_sync = 0
     # last_news_check = 0  # [뉴스 비활성화]
     while True:
         try:
@@ -246,6 +249,23 @@ def start_monitor():
             except Exception as e:
                 pass
             
+            # 10초마다 업비트 실시간 자산 조회 (DB 한도 방어: 1원 이상 변동 시 또는 5분 주기 동기화)
+            if now - last_capital_check >= 10:
+                try:
+                    import market.upbit_api as upbit_api
+                    live_cap = upbit_api.get_total_krw_value()
+                    if live_cap > 0:
+                        capital_changed = (last_reported_capital is None) or (abs(live_cap - last_reported_capital) >= 1.0)
+                        periodic_sync_due = (now - last_capital_sync >= 300)
+                        if capital_changed or periodic_sync_due:
+                            db_client.update_live_capital(live_cap)
+                            last_reported_capital = live_cap
+                            last_capital_sync = now
+                            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 업비트 자산 동기화 완료: {live_cap:,.0f}원")
+                except Exception as e:
+                    print(f"업비트 자산 동기화 에러: {e}")
+                last_capital_check = now
+
             # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신
             if now - last_active_check >= 60:
                 check_active_trades()

@@ -249,7 +249,10 @@ def start_monitor():
     last_capital_check = 0
     last_reported_capital = None
     last_capital_sync = 0
-    # last_news_check = 0  # [뉴스 비활성화]
+    # KIS 자산 메모리 캐시 (조회 제한 방어: 10분 주기)
+    kis_capital_cache = 0.0
+    kis_last_sync = 0
+    KIS_SYNC_INTERVAL = 600  # 10분
     while True:
         try:
             # 5초마다 긴급 매도 명령 감시
@@ -264,21 +267,48 @@ def start_monitor():
             except Exception as e:
                 pass
             
-            # 10초마다 업비트 실시간 자산 조회 (DB 한도 방어: 1원 이상 변동 시 또는 5분 주기 동기화)
+            # 10초마다 통합 자산 조회 (DB 한도 방어: 1원 이상 변동 시 또는 5분 주기 동기화)
             if now - last_capital_check >= 10:
                 try:
                     import market.upbit_api as upbit_api
-                    live_cap = upbit_api.get_total_krw_value()
-                    if live_cap > 0:
-                        capital_changed = (last_reported_capital is None) or (abs(live_cap - last_reported_capital) >= 1.0)
+
+                    # 업비트 자산 (10초마다 실시간 조회)
+                    upbit_cap = upbit_api.get_total_krw_value()
+
+                    # KIS 자산 (10분 주기, 토큰 실팅 재사용)
+                    if now - kis_last_sync >= KIS_SYNC_INTERVAL:
+                        try:
+                            from market.kis_balance import get_balance as get_kis_balance
+                            kis_result = get_kis_balance()
+                            if kis_result is not None:
+                                kis_capital_cache = kis_result.get("total_eval", 0.0)
+                            else:
+                                kis_capital_cache = 0.0
+                        except Exception as kis_err:
+                            print(f"KIS 장시 조회 실패 (이전 캐시 유지): {kis_err}")
+                        kis_last_sync = now
+                        print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] KIS 자산 동기화: {kis_capital_cache:,.0f}원")
+
+                    total_cap = upbit_cap + kis_capital_cache
+
+                    if total_cap > 0 or kis_capital_cache == 0:
+                        capital_changed = (last_reported_capital is None) or (abs(total_cap - last_reported_capital) >= 1.0)
                         periodic_sync_due = (now - last_capital_sync >= 300)
                         if capital_changed or periodic_sync_due:
-                            db_client.update_live_capital(live_cap)
-                            last_reported_capital = live_cap
+                            db_client.update_live_capital_breakdown(
+                                total=total_cap,
+                                upbit=upbit_cap,
+                                kis=kis_capital_cache,
+                            )
+                            last_reported_capital = total_cap
                             last_capital_sync = now
-                            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 업비트 자산 동기화 완료: {live_cap:,.0f}원")
+                            print(
+                                f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 통합 자산 동기화: "
+                                f"업비트 {upbit_cap:,.0f}원 + KIS {kis_capital_cache:,.0f}원 "
+                                f"= 합계 {total_cap:,.0f}원"
+                            )
                 except Exception as e:
-                    print(f"업비트 자산 동기화 에러: {e}")
+                    print(f"자산 동기화 에러: {e}")
                 last_capital_check = now
 
             # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신

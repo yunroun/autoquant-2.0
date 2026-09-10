@@ -768,20 +768,18 @@ function App() {
                   업비트 (Upbit)
                 </span>
                 <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
-                  {botSettings.upbit_capital > 0 ? formatCurrency(botSettings.upbit_capital, 'KR') : formatCurrency(actualTotalAssets, 'KR')}
+                  {formatCurrency(botSettings.upbit_capital > 0 ? botSettings.upbit_capital : actualTotalAssets, 'KR')}
                 </span>
               </div>
-              {botSettings.kis_capital > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.04)', borderRadius: '6px', padding: '5px 8px' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#2563eb', display: 'inline-block' }}></span>
-                    한국투자증권 (KIS)
-                  </span>
-                  <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
-                    {formatCurrency(botSettings.kis_capital, 'KR')}
-                  </span>
-                </div>
-              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.04)', borderRadius: '6px', padding: '5px 8px' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#2563eb', display: 'inline-block' }}></span>
+                  한국투자증권 (KIS)
+                </span>
+                <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
+                  {formatCurrency(botSettings.kis_capital, 'KR')}
+                </span>
+              </div>
             </div>
           ) : (
             <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>

@@ -249,10 +249,10 @@ def start_monitor():
     last_capital_check = 0
     last_reported_capital = None
     last_capital_sync = 0
-    # KIS 자산 메모리 캐시 (조회 제한 방어: 10분 주기)
+    # KIS 자산 메모리 캐시 (조회 주기: 30초)
     kis_capital_cache = 0.0
     kis_last_sync = 0
-    KIS_SYNC_INTERVAL = 600  # 10분
+    KIS_SYNC_INTERVAL = 30  # 30초
     while True:
         try:
             # 5초마다 긴급 매도 명령 감시
@@ -275,7 +275,7 @@ def start_monitor():
                     # 업비트 자산 (10초마다 실시간 조회)
                     upbit_cap = upbit_api.get_total_krw_value()
 
-                    # KIS 자산 (10분 주기, 토큰 실팅 재사용)
+                    # KIS 자산 (30초 주기, 토큰 캐시 재사용)
                     if now - kis_last_sync >= KIS_SYNC_INTERVAL:
                         try:
                             from market.kis_balance import get_balance as get_kis_balance
@@ -285,7 +285,7 @@ def start_monitor():
                             else:
                                 kis_capital_cache = 0.0
                         except Exception as kis_err:
-                            print(f"KIS 장시 조회 실패 (이전 캐시 유지): {kis_err}")
+                            print(f"KIS 잔고 조회 실패 (이전 캐시 유지): {kis_err}")
                         kis_last_sync = now
                         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] KIS 자산 동기화: {kis_capital_cache:,.0f}원")
 

@@ -4,8 +4,6 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import requests
 import config
-import yfinance as yf
-
 # 전역 환율 캐싱
 _EXCHANGE_RATE = None
 
@@ -13,6 +11,7 @@ def get_exchange_rate():
     global _EXCHANGE_RATE
     if _EXCHANGE_RATE is None:
         try:
+            import yfinance as yf
             _EXCHANGE_RATE = yf.Ticker('KRW=X').fast_info['lastPrice']
         except Exception:
             _EXCHANGE_RATE = 1400.0 # API 실패 시 기본값

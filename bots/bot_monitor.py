@@ -16,7 +16,7 @@ import config
 # last_seen_headlines = {}  # [뉴스 비활성화]
 
 def check_active_trades():
-    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
     active_trades = db_client.get_active_trades()
     
     if not active_trades:
@@ -162,6 +162,8 @@ def check_active_trades():
             telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
 
 def check_pending_sells():
+    import market.crypto_market as crypto_market
+    import market.stock_market as stock_market
     pending_sells = db_client.get_pending_sells()
     for trade in pending_sells:
         ticker = trade['ticker']

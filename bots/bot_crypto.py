@@ -79,8 +79,8 @@ def run_crypto_bot():
         best['score'] += ai_score
         best['internal_reason'] += f" | [AI 딥러닝 판단] {ai_reason} (+{ai_score}점, 권장비중 {int(ai_ratio*100)}%)"
 
-        if best["score"] < 14 or ai_ratio <= 0.0:
-            print(f"[Crypto] 최종 점수 미달({best['score']}점) 또는 AI 투자 거절(비중 0%). {best['name']} 패스합니다.")
+        if best["score"] < 14 or ai_ratio <= 0.0 or ai_score < 4:
+            print(f"[Crypto] 최종 점수 미달({best['score']}점) 또는 AI 투자 거절. {best['name']} 패스합니다.")
             continue
 
         atr = best.get("atr", best["price"] * 0.05)  
@@ -117,6 +117,12 @@ def run_crypto_bot():
         # ---------------------------
         # [실전 매수 처리]
         # ---------------------------
+        import market.crypto_market as crypto_market
+        current_price = crypto_market.get_current_crypto_price(ticker_id)
+        if current_price and current_price > best["price"] * 1.015:
+            print(f"[Crypto] AI 대기 중 {best['name']} 가격 1.5% 이상 급등(Slippage). 뇌동매매를 방지하기 위해 추격 매수를 취소합니다.")
+            continue
+            
         if config.LIVE_TRADING:
             import market.upbit_api as upbit_api
             success, actual_price, executed_vol, msg = upbit_api.buy_market_order(ticker_id, investment_amount)
@@ -140,6 +146,8 @@ def run_crypto_bot():
             stop_loss_atr = new_avg_price - (atr * config.ATR_STOP_LOSS_MULT)
             stop_loss_cap = new_avg_price * (1 - config.MAX_LOSS_PCT)
             stop_loss = max(stop_loss_atr, stop_loss_cap)  # 둘 중 더 타이트한 쪽 채택
+            if stop_loss >= new_avg_price:
+                stop_loss = stop_loss_cap
             
             # 기존 거래의 데이터
             old_target = float(existing_trade.get("target_price", 0))
@@ -189,6 +197,8 @@ def run_crypto_bot():
             stop_loss_atr = best["price"] - (atr * config.ATR_STOP_LOSS_MULT)
             stop_loss_cap = best["price"] * (1 - config.MAX_LOSS_PCT)
             stop_loss = max(stop_loss_atr, stop_loss_cap)  # 둘 중 더 타이트한 쪽 채택
+            if stop_loss >= best["price"]:
+                stop_loss = stop_loss_cap
             
             db_client.insert_trade(
                 market="CRYPTO",

@@ -330,9 +330,53 @@ function App() {
   });
 
   const activeTrades = filteredTrades.filter(t => t.status === 'active')
-  const soldTrades = filteredTrades
-    .filter(t => t.status === 'sold')
-    .sort((a, b) => new Date(b.sell_time || b.buy_time) - new Date(a.sell_time || a.buy_time))
+  
+  const rawSoldTrades = filteredTrades.filter(t => t.status === 'sold');
+  const groupedSoldMap = new Map();
+  
+  rawSoldTrades.forEach(t => {
+    const key = `${t.ticker}_${t.buy_time}`;
+    if (!groupedSoldMap.has(key)) {
+      groupedSoldMap.set(key, {
+        id: key,
+        market: t.market,
+        ticker: t.ticker,
+        name: t.name,
+        buy_price: t.buy_price,
+        buy_time: t.buy_time,
+        parts: [],
+        total_quantity: 0,
+        total_invested: 0,
+        total_returned: 0,
+        latest_sell_time: t.sell_time || t.buy_time,
+        combined_reason: []
+      });
+    }
+    const group = groupedSoldMap.get(key);
+    group.parts.push(t);
+    group.total_quantity += t.quantity;
+    group.total_invested += (t.buy_price * t.quantity);
+    group.total_returned += (t.sell_price * t.quantity);
+    
+    if (new Date(t.sell_time || t.buy_time) > new Date(group.latest_sell_time)) {
+      group.latest_sell_time = t.sell_time || t.buy_time;
+    }
+    if (t.sell_reason && !group.combined_reason.includes(t.sell_reason)) {
+      group.combined_reason.push(t.sell_reason);
+    }
+  });
+
+  const soldTrades = Array.from(groupedSoldMap.values()).map(g => {
+    return {
+      ...g,
+      sell_price: g.total_returned / g.total_quantity,
+      sell_time: g.latest_sell_time,
+      sell_reason: g.combined_reason.join(' + '),
+      quantity: g.total_quantity,
+      investment_amount: g.total_invested,
+      parts: g.parts.sort((a, b) => new Date(a.sell_time || a.buy_time) - new Date(b.sell_time || b.buy_time))
+    };
+  }).sort((a, b) => new Date(b.sell_time) - new Date(a.sell_time));
   
   const winTrades = soldTrades.filter(t => t.sell_price > t.buy_price)
   const lossTrades = soldTrades.filter(t => t.sell_price <= t.buy_price)
@@ -967,7 +1011,7 @@ function App() {
                         </td>
                         <td>
                           <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>매수: {formatCurrency(trade.buy_price, trade.market)}</div>
-                          <div style={{ fontWeight: 600 }}>매도: {formatCurrency(trade.sell_price, trade.market)}</div>
+                          <div style={{ fontWeight: 600 }}>{trade.parts && trade.parts.length > 1 ? '평균 매도:' : '매도:'} {formatCurrency(trade.sell_price, trade.market)}</div>
                         </td>
                         <td>
                           <span className={`badge ${isWin ? 'badge-active' : ''}`} style={{ 
@@ -979,8 +1023,28 @@ function App() {
                             {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
                           </span>
                         </td>
-                        <td className="stat-subtitle" style={{ maxWidth: '250px', whiteSpace: 'normal', lineHeight: 1.4 }}>
-                          {trade.sell_reason || 'Manual/System'}
+                        <td className="stat-subtitle" style={{ maxWidth: '280px', whiteSpace: 'normal', lineHeight: 1.4 }}>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: trade.parts && trade.parts.length > 1 ? '6px' : '0' }}>
+                            {trade.parts && trade.parts.length > 1 ? '분할 매도 (합산됨)' : (trade.sell_reason || 'Manual/System')}
+                          </div>
+                          {trade.parts && trade.parts.length > 1 && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                              {trade.parts.map((p, idx) => {
+                                const partPnl = ((p.sell_price - p.buy_price) / p.buy_price) * 100;
+                                const isPartWin = partPnl > 0;
+                                const shortReason = p.sell_reason ? p.sell_reason.split('(')[0].trim() : '';
+                                return (
+                                  <div key={p.id || idx}>
+                                    ↳ {idx + 1}차: {formatCurrency(p.sell_price, p.market)}
+                                    <span style={{ color: isPartWin ? 'var(--success)' : 'var(--danger)', marginLeft: '4px', fontWeight: 600 }}>
+                                      ({partPnl > 0 ? '+' : ''}{partPnl.toFixed(1)}%)
+                                    </span>
+                                    {shortReason && <span style={{ opacity: 0.8, marginLeft: '6px' }}>- {shortReason}</span>}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </td>
                         <td className="stat-subtitle">
                           <div>{formatDate(trade.sell_time)}</div>

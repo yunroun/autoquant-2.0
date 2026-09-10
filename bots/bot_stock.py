@@ -68,8 +68,8 @@ def run_stock_bot():
         best['score'] += ai_score
         best['internal_reason'] += f" | [AI 딥러닝 판단] {ai_reason} (+{ai_score}점, 권장비중 {int(ai_ratio*100)}%)"
 
-        if best["score"] < 14 or ai_ratio <= 0.0:
-            print(f"[Stock] 최종 점수 미달({best['score']}점) 또는 AI 투자 거절(비중 0%). {best['name']} 패스합니다.")
+        if best["score"] < 14 or ai_ratio <= 0.0 or ai_score < 4:
+            print(f"[Stock] 최종 점수 미달({best['score']}점) 또는 AI 투자 거절. {best['name']} 패스합니다.")
             continue
 
         atr = best.get("atr", best["price"] * 0.03)  
@@ -91,6 +91,12 @@ def run_stock_bot():
         # ---------------------------
         # 중복 매수(물타기) 로직 검사
         # ---------------------------
+        import market.stock_market as stock_market
+        current_price = stock_market.get_current_stock_price(ticker_id)
+        if current_price and current_price > best["price"] * 1.015:
+            print(f"[Stock] AI 대기 중 {best['name']} 가격 1.5% 이상 급등(Slippage). 뇌동매매 방지를 위해 추격 매수를 취소합니다.")
+            continue
+            
         existing_trade = next((t for t in active_trades if t["ticker"] == ticker_id and t["market"] == best["market"]), None)
 
         if existing_trade:
@@ -121,6 +127,8 @@ def run_stock_bot():
             stop_loss_atr = new_avg_price - (atr * config.ATR_STOP_LOSS_MULT)
             stop_loss_cap = new_avg_price * (1 - config.MAX_LOSS_PCT)
             stop_loss = max(stop_loss_atr, stop_loss_cap)
+            if stop_loss >= new_avg_price:
+                stop_loss = stop_loss_cap
             
             # 기존 거래의 데이터
             old_target = float(existing_trade.get("target_price", 0))
@@ -170,6 +178,8 @@ def run_stock_bot():
             stop_loss_atr = best["price"] - (atr * config.ATR_STOP_LOSS_MULT)
             stop_loss_cap = best["price"] * (1 - config.MAX_LOSS_PCT)
             stop_loss = max(stop_loss_atr, stop_loss_cap)
+            if stop_loss >= best["price"]:
+                stop_loss = stop_loss_cap
             
             db_client.insert_trade(
                 market=best["market"],

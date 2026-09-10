@@ -18,29 +18,43 @@ from infra import db_client
 # [유료 전환 시] MIN_CALL_INTERVAL을 1~5초로 줄이거나 이 함수를 통째로 제거하면 됩니다.
 MIN_CALL_INTERVAL = 32  # 무료 등급 기준 (30초 + 여유 2초)
 MAX_RETRIES = 1          # 만약을 위한 재시도 (보통 안 쓰임)
-_last_call_time = 0      # 마지막 Gemini 호출 시각 (Unix timestamp)
+LOCK_FILE = os.path.join(os.path.dirname(__file__), "gemini_lock.txt")
+
+def _get_last_call_time():
+    if os.path.exists(LOCK_FILE):
+        try:
+            with open(LOCK_FILE, "r") as f:
+                return float(f.read().strip())
+        except:
+            return 0
+    return 0
+
+def _set_last_call_time():
+    try:
+        with open(LOCK_FILE, "w") as f:
+            f.write(str(time.time()))
+    except:
+        pass
 
 def call_gemini_with_retry(prompt, temperature=0.5):
     """
     Gemini API를 호출하되, 무료 등급 속도 제한(30초/1회)을 사전에 방어합니다.
-    - 마지막 호출로부터 MIN_CALL_INTERVAL초가 안 지났으면 먼저 대기
-    - 그래도 429 에러가 나면 1회 재시도
-    반환값: response.text (성공) 또는 None (실패)
+    - 독립된 프로세스(주식/코인 봇) 간 공유되는 LOCK_FILE로 마지막 호출 시간 확인
     """
-    global _last_call_time
     client = genai.Client(api_key=config.GEMINI_API_KEY)
     from google.genai import types
 
     # [사전 대기] 마지막 호출 이후 충분한 시간이 지나지 않았으면 기다림
-    elapsed = time.time() - _last_call_time
+    last_call = _get_last_call_time()
+    elapsed = time.time() - last_call
     if elapsed < MIN_CALL_INTERVAL:
         wait_time = MIN_CALL_INTERVAL - elapsed
-        print(f"[Gemini Rate Limit] 호출 간격 보장을 위해 {wait_time:.0f}초 대기 중...")
+        print(f"[Gemini Rate Limit] 타 프로세스 호출 감지. {wait_time:.0f}초 대기 중...")
         time.sleep(wait_time)
 
     for attempt in range(MAX_RETRIES + 1):
         try:
-            _last_call_time = time.time()
+            _set_last_call_time()
             response = client.models.generate_content(
                 model='gemini-2.5-flash',
                 contents=prompt,
@@ -52,11 +66,12 @@ def call_gemini_with_retry(prompt, temperature=0.5):
             if '429' in error_str and attempt < MAX_RETRIES:
                 print(f"[Gemini Rate Limit] 429 에러 감지. {MIN_CALL_INTERVAL}초 대기 후 재시도... (시도 {attempt+1}/{MAX_RETRIES})")
                 time.sleep(MIN_CALL_INTERVAL)
-                _last_call_time = time.time()
+                _set_last_call_time()
             else:
                 print(f"[Gemini API Error] {e}")
                 return None
     return None
+
 def get_ai_score(best_candidate, market_type, db_market=None):
     """
     Gemini AI에게 종목의 기술적 지표(Raw Data)를 전달하여 1~10점 사이의 AI 매력도 점수와 짧은 코멘트를 받아옵니다.
@@ -187,7 +202,7 @@ def get_ai_score(best_candidate, market_type, db_market=None):
     
     답변 형식은 반드시 아래와 같이 세 줄로 작성하세요:
     점수: [1~10 사이의 숫자만]
-    비중: [10~100 사이의 숫자만, % 단위 생략]
+    비중: [0~100 사이의 숫자만, % 단위 생략. 매수를 절대 피해야 할 경우 0]
     이유: [왜 그 점수를 주었는지 1문장으로 짧고 전문적으로 요약]
     """
     

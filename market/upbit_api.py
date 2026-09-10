@@ -69,7 +69,10 @@ def get_total_krw_value():
     try:
         headers = get_auth_headers()
         res = requests.get(url, headers=headers, timeout=5)
+
         if not res.ok:
+            from infra.db_client import get_supabase
+            get_supabase().table('bot_settings').update({'last_error': f'Upbit API Error: {res.status_code} {res.text}'}).eq('id', 1).execute()
             return 0.0
         accounts = res.json()
         

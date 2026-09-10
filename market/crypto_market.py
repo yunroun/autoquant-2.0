@@ -119,6 +119,14 @@ def get_crypto_candidates():
             last["atr"],
         )
 
+        # 최근 7일 누적 상승률 계산 (FOMO 방지용)
+        # df는 역순(오래된 순)이므로 -1이 최근, -8이 7일 전 종가
+        try:
+            price_7d_ago = df.iloc[-8]["trade_price"]
+            gain_7d_pct = (last["trade_price"] - price_7d_ago) / price_7d_ago
+        except:
+            gain_7d_pct = 0.0
+
         candidates.append(
             {
                 "market": market,
@@ -130,7 +138,8 @@ def get_crypto_candidates():
                 "atr": float(atr),
                 "rsi": float(last["rsi"]),
                 "macd_hist": float(last["macd_hist"]),
-                "ema20": float(last["ema20"])
+                "ema20": float(last["ema20"]),
+                "gain_7d_pct": float(gain_7d_pct)
             }
         )
 

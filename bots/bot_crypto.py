@@ -41,6 +41,7 @@ def run_crypto_bot():
 
     # [손절 후 재진입 금지] 최근 7일 내 손절된 종목 목록 로드
     cooldown_tickers = db_client.get_cooldown_tickers()
+    recent_sold_tickers = db_client.get_recent_sold_tickers()
     if cooldown_tickers:
         print(f"[Cooldown] 재진입 금지 종목: {cooldown_tickers}")
 
@@ -59,8 +60,23 @@ def run_crypto_bot():
             print(f"[Crypto] {best['name']} 기술적 점수 미달({best['score']}점). 이후 종목 탐색 종료.")
             break
 
-        # [손절 후 7일 쿨다운] 최근 손절된 종목은 재진입 차단
         ticker_id_check = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
+
+        # [7일 급등 종목 진입 차단 필터 (FOMO 방지)]
+        gain_7d_pct = best.get("gain_7d_pct", 0.0)
+        entry_block_limit = getattr(config, 'ENTRY_BLOCK_7D_GAIN_PCT', 0.25)
+        if gain_7d_pct > entry_block_limit:
+            print(f"[진입 차단] {ticker_id_check} 최근 7일 상승률 {gain_7d_pct*100:.1f}%로 과열 기준({entry_block_limit*100:.0f}%) 초과")
+            continue
+
+        # [동일 종목 재진입 쿨다운 (추세 끝물 재진입 방지)]
+        if ticker_id_check in recent_sold_tickers:
+            elapsed_hours = recent_sold_tickers[ticker_id_check]
+            cooldown_limit = getattr(config, 'RE_ENTRY_COOLDOWN_HOURS', 24)
+            print(f"[재진입 차단] {ticker_id_check} 최근 매매 종료 후 쿨다운 진행 중 ({elapsed_hours:.1f}h / {cooldown_limit}h)")
+            continue
+
+        # [손절 후 7일 쿨다운] 최근 손절된 종목은 재진입 차단
         if ticker_id_check in cooldown_tickers:
             print(f"[Cooldown] {best['name']} 재진입 금지 기간({config.COOLDOWN_DAYS}일) 중. 스킵합니다.")
             continue

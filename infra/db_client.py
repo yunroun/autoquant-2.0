@@ -105,6 +105,40 @@ def get_cooldown_tickers(days=None):
         print(f"[DB Error] get_cooldown_tickers failed: {e}")
         return set()
 
+def get_recent_sold_tickers(hours=None):
+    """
+    최근 N시간 이내에 매도(익절/손절 포함)된 종목의 티커와 경과 시간을 반환합니다.
+    추세 끝물 재진입 방지를 위한 쿨다운에 사용됩니다.
+    반환 포맷: {ticker: elapsed_hours}
+    """
+    if hours is None:
+        hours = getattr(config, 'RE_ENTRY_COOLDOWN_HOURS', 24)
+    try:
+        supabase = get_supabase()
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(hours=hours)).isoformat()
+        
+        recent_sold = supabase.table("trades").select("ticker,sell_time").eq("status", "sold").gte("sell_time", cutoff).execute().data
+        
+        sold_dict = {}
+        for t in recent_sold:
+            ticker = t["ticker"]
+            sell_time_str = t.get("sell_time")
+            if sell_time_str:
+                try:
+                    sell_time = datetime.fromisoformat(sell_time_str.replace('Z', '+00:00'))
+                    elapsed_hours = (now - sell_time).total_seconds() / 3600.0
+                    # 가장 최근에 팔린 시간 기준으로 저장 (가장 작은 elapsed_hours)
+                    if ticker not in sold_dict or elapsed_hours < sold_dict[ticker]:
+                        sold_dict[ticker] = elapsed_hours
+                except:
+                    pass
+        return sold_dict
+    except Exception as e:
+        print(f"[DB Error] get_recent_sold_tickers failed: {e}")
+        return {}
+
 def update_trade_sold(trade_id, sell_price, reason):
     try:
         supabase = get_supabase()

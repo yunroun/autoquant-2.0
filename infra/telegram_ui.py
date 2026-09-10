@@ -49,7 +49,8 @@ def send_telegram_message(message, bot_type="stock"):
     bot_type: 'crypto' or 'stock'
     """
     # 실전/가상 꼬리표 달기
-    header = "💰 <b>[실전 투자]</b>\n" if getattr(config, 'LIVE_TRADING', False) else "🎮 <b>[가상 투자]</b>\n"
+    is_live = getattr(config, 'LIVE_CRYPTO', False) if bot_type == "crypto" else getattr(config, 'LIVE_STOCK', False)
+    header = "💰 <b>[실전 투자]</b>\n" if is_live else "🎮 <b>[가상 투자]</b>\n"
     if "<b>[실전 투자]</b>" not in message and "<b>[가상 투자]</b>" not in message:
         message = header + message
 

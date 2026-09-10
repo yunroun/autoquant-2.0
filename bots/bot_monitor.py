@@ -81,14 +81,20 @@ def check_active_trades():
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
             
             # [실전 매도 처리]
-            if config.LIVE_TRADING and market == "CRYPTO":
+            if market == "CRYPTO" and getattr(config, 'LIVE_CRYPTO', False):
                 import market.upbit_api as upbit_api
                 success, actual_price, msg_api = upbit_api.sell_market_order(ticker, qty * 0.5)
                 if not success:
-                    print(f"[{ticker}] 실전 1차 익절 매도 실패: {msg_api}")
+                    print(f"[Crypto] 실전 매도(1차 익절) 실패: {msg_api}")
                     continue
                 if actual_price > 0:
                     current_price = actual_price
+            elif market != "CRYPTO" and getattr(config, 'LIVE_STOCK', False):
+                # 향후 한국투자증권 등 주식 증권사 API 연동 지점
+                # import market.stock_broker_api as broker_api
+                # success, actual_price, msg_api = broker_api.sell_market_order(ticker, qty * 0.5)
+                # if actual_price > 0: current_price = actual_price
+                pass
             
             # 50% 매도 처리
             db_client.update_trade_partial_sell(trade, current_price, reason, sold_ratio=0.5)
@@ -140,15 +146,22 @@ def check_active_trades():
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
             
             # [실전 매도 처리]
-            if config.LIVE_TRADING and market == "CRYPTO":
+            if market == "CRYPTO" and getattr(config, 'LIVE_CRYPTO', False):
                 import market.upbit_api as upbit_api
                 sell_qty = qty * 0.5 if already_partial_sold else qty
                 success, actual_price, msg_api = upbit_api.sell_market_order(ticker, sell_qty)
                 if not success:
-                    print(f"[{ticker}] 실전 전량 익/손절 매도 실패: {msg_api}")
+                    print(f"[Crypto] 실전 매도 실패: {msg_api}")
                     continue
                 if actual_price > 0:
                     current_price = actual_price
+            elif market != "CRYPTO" and getattr(config, 'LIVE_STOCK', False):
+                # 향후 한국투자증권 등 주식 증권사 API 연동 지점
+                # import market.stock_broker_api as broker_api
+                # sell_qty = qty * 0.5 if already_partial_sold else qty
+                # success, actual_price, msg_api = broker_api.sell_market_order(ticker, sell_qty)
+                # if actual_price > 0: current_price = actual_price
+                pass
 
             # 전량 매도
             db_client.update_trade_sold(trade_id, current_price, reason)

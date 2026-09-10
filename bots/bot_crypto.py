@@ -15,7 +15,7 @@ def run_crypto_bot():
     
     # [고정 비율 포지션 사이징] 총 자산 대비 3%씩 투자
     portfolio_value = db_client.get_portfolio_value()
-    if getattr(config, 'LIVE_TRADING', False):
+    if getattr(config, 'LIVE_CRYPTO', False):
         import market.upbit_api as upbit_api
         live_portfolio = upbit_api.get_total_krw_value()
         if live_portfolio > 0:
@@ -123,7 +123,7 @@ def run_crypto_bot():
             print(f"[Crypto] AI 대기 중 {best['name']} 가격 1.5% 이상 급등(Slippage). 뇌동매매를 방지하기 위해 추격 매수를 취소합니다.")
             continue
             
-        if config.LIVE_TRADING:
+        if config.LIVE_CRYPTO:
             import market.upbit_api as upbit_api
             success, actual_price, executed_vol, msg = upbit_api.buy_market_order(ticker_id, investment_amount)
             if not success:

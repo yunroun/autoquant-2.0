@@ -122,7 +122,7 @@ def buy_market_order(ticker, price_krw):
     시장가 매수 (price_krw: 주문할 원화 총액, 수수료 제외)
     반환값: (success, actual_avg_price, executed_volume, message)
     """
-    if not config.LIVE_TRADING:
+    if not config.LIVE_CRYPTO:
         return False, 0.0, 0.0, "가상 투자 모드입니다."
 
     if not ticker.startswith("KRW-"):
@@ -172,7 +172,7 @@ def sell_market_order(ticker, volume):
     시장가 매도 (volume: 매도할 코인 수량)
     반환값: (success, actual_avg_price, message)
     """
-    if not config.LIVE_TRADING:
+    if not config.LIVE_CRYPTO:
         return False, 0.0, "가상 투자 모드입니다."
 
     if not ticker.startswith("KRW-"):

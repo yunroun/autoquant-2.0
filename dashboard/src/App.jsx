@@ -16,7 +16,7 @@ function App() {
 
   // New states for Ideas 1, 2, 3
   const [aiLogs, setAiLogs] = useState([])
-  const [botSettings, setBotSettings] = useState({ global_pause: false, paused_tickers: [], live_capital: 0 })
+  const [botSettings, setBotSettings] = useState({ global_pause: false, paused_tickers: [], live_capital: 0, upbit_capital: 0, kis_capital: 0 })
   const [fng, setFng] = useState(null) // Fear and Greed
   
   // States for AI Backtesting Tab
@@ -81,7 +81,9 @@ function App() {
         setBotSettings({ 
           global_pause: settingsData.global_pause, 
           paused_tickers: settingsData.paused_tickers || [],
-          live_capital: settingsData.live_capital || 0
+          live_capital: settingsData.live_capital || 0,
+          upbit_capital: settingsData.upbit_capital || 0,
+          kis_capital: settingsData.kis_capital || 0,
         })
       }
     } catch (err) {
@@ -420,7 +422,7 @@ function App() {
 
   if (activeTab === 'live') {
     actualTotalAssets = (botSettings.live_capital !== undefined && botSettings.live_capital !== null) ? botSettings.live_capital : 0
-    displayRemainingCash = Math.max(0, actualTotalAssets - totalCurrentValueKRW)
+    displayRemainingCash = Math.max(0, (botSettings.upbit_capital || actualTotalAssets) - totalCurrentValueKRW)
   }
 
   assetPieData.push({
@@ -758,10 +760,35 @@ function App() {
               )}%)
             </span>
           </div>
-          <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
-            <span>보유 가치: {formatCurrency(totalCurrentValueKRW, 'KR')}</span>
-            <span>현금: {formatCurrency(displayRemainingCash, 'KR')}</span>
-          </div>
+          {activeTab === 'live' ? (
+            <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.04)', borderRadius: '6px', padding: '5px 8px' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#f7a600', display: 'inline-block' }}></span>
+                  업비트 (Upbit)
+                </span>
+                <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
+                  {botSettings.upbit_capital > 0 ? formatCurrency(botSettings.upbit_capital, 'KR') : formatCurrency(actualTotalAssets, 'KR')}
+                </span>
+              </div>
+              {botSettings.kis_capital > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-muted)', background: 'rgba(255,255,255,0.04)', borderRadius: '6px', padding: '5px 8px' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#2563eb', display: 'inline-block' }}></span>
+                    한국투자증권 (KIS)
+                  </span>
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: '600' }}>
+                    {formatCurrency(botSettings.kis_capital, 'KR')}
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
+              <span>보유 가치: {formatCurrency(totalCurrentValueKRW, 'KR')}</span>
+              <span>현금: {formatCurrency(displayRemainingCash, 'KR')}</span>
+            </div>
+          )}
         </div>
 
         <div className="glass-card stat-card">

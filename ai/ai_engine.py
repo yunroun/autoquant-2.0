@@ -249,7 +249,8 @@ def get_ai_score(best_candidate, market_type, db_market=None):
     
     # [AI 로그 저장]
     decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
-    db_client.insert_ai_log(ticker, reason_str, score, decision)
+    actual_market = db_market if db_market else "CRYPTO"
+    db_client.insert_ai_log(ticker, reason_str, score, decision, market=actual_market)
         
     return score, reason_str, ai_ratio
 

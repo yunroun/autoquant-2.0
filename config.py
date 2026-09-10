@@ -14,12 +14,20 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
 
-# 실전 투자(Real Trading) 스위치
-LIVE_TRADING = os.environ.get("LIVE_TRADING", "False").lower() == "true"
+# 실전 투자(Real Trading) 스위치 - 자산군별 분리
+LIVE_CRYPTO = os.environ.get("LIVE_CRYPTO", "False").lower() == "true"
+LIVE_STOCK = os.environ.get("LIVE_STOCK", "False").lower() == "true"
 
 # 업비트 실전 매매 API 키
 UPBIT_ACCESS_KEY = os.environ.get("UPBIT_ACCESS_KEY", "")
 UPBIT_SECRET_KEY = os.environ.get("UPBIT_SECRET_KEY", "")
+
+# 한국투자증권 KIS Open API
+KIS_APP_KEY = os.environ.get("KIS_APP_KEY", "")
+KIS_APP_SECRET = os.environ.get("KIS_APP_SECRET", "")
+KIS_CANO = os.environ.get("KIS_CANO", "")
+KIS_ACNT_PRDT_CD = os.environ.get("KIS_ACNT_PRDT_CD", "01")
+KIS_URL = os.environ.get("KIS_URL", "https://openapi.koreainvestment.com:9443")
 
 # ==========================================
 # 1. 텔레그램 봇 설정 (Telegram Bot Settings)

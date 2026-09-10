@@ -89,13 +89,26 @@ def run_stock_bot():
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]
 
         # ---------------------------
-        # 중복 매수(물타기) 로직 검사
+        # [실전 매수 처리]
         # ---------------------------
         import market.stock_market as stock_market
         current_price = stock_market.get_current_stock_price(ticker_id)
         if current_price and current_price > best["price"] * 1.015:
             print(f"[Stock] AI 대기 중 {best['name']} 가격 1.5% 이상 급등(Slippage). 뇌동매매 방지를 위해 추격 매수를 취소합니다.")
             continue
+            
+        if getattr(config, 'LIVE_STOCK', False):
+            # 향후 한국투자증권 등 주식 증권사 API 연동 지점
+            # import market.stock_broker_api as broker_api
+            # success, actual_price, executed_vol, msg = broker_api.buy_market_order(ticker_id, investment_amount)
+            # if not success:
+            #     print(f"[Stock] 실전 매수 실패로 DB 업데이트 건너뜀: {msg}")
+            #     continue
+            # if actual_price > 0 and executed_vol > 0:
+            #     best["price"] = actual_price
+            #     investment_amount = actual_price * executed_vol
+            #     quantity = executed_vol
+            pass
             
         existing_trade = next((t for t in active_trades if t["ticker"] == ticker_id and t["market"] == best["market"]), None)
 

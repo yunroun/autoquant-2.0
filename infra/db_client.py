@@ -31,7 +31,7 @@ def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, inves
             "quantity": quantity,
             "status": "active",
             "buy_time": datetime.now(timezone.utc).isoformat(),
-            "is_live": getattr(config, 'LIVE_TRADING', False)
+            "is_live": getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False)
         }
         supabase.table("trades").insert(trade_data).execute()
     except Exception as e:
@@ -175,7 +175,7 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
             "sell_price": sell_price,
             "sell_time": now,
             "sell_reason": reason,
-            "is_live": active_trade.get("is_live", False)
+            "is_live": active_trade.get("is_live", getattr(config, 'LIVE_CRYPTO', False) if active_trade["market"] == "CRYPTO" else getattr(config, 'LIVE_STOCK', False))
         }
         supabase.table("trades").insert(sold_data).execute()
     except Exception as e:
@@ -208,14 +208,32 @@ def update_live_capital(amount):
         print(f"[DB Error] update_live_capital failed: {e}")
 
 
-def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS"):
+def update_live_capital_breakdown(total: float, upbit: float, kis: float):
+    """
+    업비트와 한국투자증권 자산을 분리하여 DB에 저장합니다.
+    total = upbit + kis 합산 총액
+    upbit = 업비트 총 자산 (KRW + 코인 평가금액)
+    kis   = 한국투자증권 총 자산 (예수금 + 주식 평가금액)
+    """
+    try:
+        supabase = get_supabase()
+        supabase.table("bot_settings").update({
+            "live_capital": total,
+            "upbit_capital": upbit,
+            "kis_capital": kis,
+        }).eq("id", 1).execute()
+    except Exception as e:
+        print(f"[DB Error] update_live_capital_breakdown failed: {e}")
+
+
+def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS", market="CRYPTO"):
     try:
         supabase = get_supabase()
         supabase.table("ai_logs").insert({
             "ticker": ticker,
             "message": reasoning,
             "score": score,
-            "is_live": getattr(config, 'LIVE_TRADING', False),
+            "is_live": getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }).execute()
     except Exception as e:

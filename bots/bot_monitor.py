@@ -16,7 +16,7 @@ import config
 # last_seen_headlines = {}  # [뉴스 비활성화]
 
 def check_active_trades():
-            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
     active_trades = db_client.get_active_trades()
     
     if not active_trades:

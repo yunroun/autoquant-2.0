@@ -58,13 +58,13 @@ def check_active_trades():
         currency = "원" if market == "KR" or market == "CRYPTO" else "$"
         
         # === 본전 스탑 (Breakeven Stop) ===
-        # 수익률이 5% 이상 도달했을 때 손절가가 매수가 미만이라면 매수가로 상향
-        if pnl >= 5.0 and stop_loss < buy_price:
+        # 수익률이 10% 이상 도달했을 때 손절가가 매수가 미만이라면 매수가로 상향
+        if pnl >= 10.0 and stop_loss < buy_price:
             db_client.update_trade_stop_loss(trade_id, buy_price)
             stop_loss = buy_price
             print(f"[Breakeven Stop] {name} 수익률 {pnl:.2f}% 도달 → 손절가를 본전({buy_price:,.0f})으로 상향하여 무손실 보장")
 
-        # 1차 익절(50%) 조건: 현재가가 타겟가 도달 + 아직 분할매도를 안 한 상태
+        # 1차 익절(30%) 조건: 현재가가 타겟가 도달 + 아직 분할매도를 안 한 상태
         already_partial_sold = trade.get('partial_sold', False)
         is_first_profit = (current_price >= target_price) and not already_partial_sold
         
@@ -77,13 +77,13 @@ def check_active_trades():
         qty = float(trade.get('quantity', inv_amt / buy_price))
         
         if is_first_profit:
-            reason = "1차 목표가 도달 (50% 분할 익절)"
+            reason = "1차 목표가 도달 (30% 분할 익절)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
             
             # [실전 매도 처리]
             if market == "CRYPTO" and getattr(config, 'LIVE_CRYPTO', False):
                 import market.upbit_api as upbit_api
-                success, actual_price, msg_api = upbit_api.sell_market_order(ticker, qty * 0.5)
+                success, actual_price, msg_api = upbit_api.sell_market_order(ticker, qty * 0.3)
                 if not success:
                     print(f"[Crypto] 실전 매도(1차 익절) 실패: {msg_api}")
                     continue
@@ -92,17 +92,17 @@ def check_active_trades():
             elif market != "CRYPTO" and getattr(config, 'LIVE_STOCK', False):
                 # 향후 한국투자증권 등 주식 증권사 API 연동 지점
                 # import market.stock_broker_api as broker_api
-                # success, actual_price, msg_api = broker_api.sell_market_order(ticker, qty * 0.5)
+                # success, actual_price, msg_api = broker_api.sell_market_order(ticker, qty * 0.3)
                 # if actual_price > 0: current_price = actual_price
                 pass
             
-            # 50% 매도 처리
-            db_client.update_trade_partial_sell(trade, current_price, reason, sold_ratio=0.5)
+            # 30% 매도 처리
+            db_client.update_trade_partial_sell(trade, current_price, reason, sold_ratio=0.3)
             
-            # 남은 50% 물량에 대해 목표가(Target) 상향, 손절가(Stop)를 본전(Buy Price)으로 올려 트레일링 스탑 적용
+            # 남은 70% 물량에 대해 목표가(Target) 상향, 손절가(Stop)를 본전(Buy Price)으로 올려 트레일링 스탑 적용
             new_target = current_price + (current_price - buy_price) * 1.5  # 목표가를 더 높임
             new_stop_loss = buy_price  # 손절가를 본전으로 올려서 최소 무손실 보장
-            db_client.update_trade_add_position(trade_id, qty * 0.5, inv_amt * 0.5, buy_price, new_target, new_stop_loss)
+            db_client.update_trade_add_position(trade_id, qty * 0.7, inv_amt * 0.7, buy_price, new_target, new_stop_loss)
             
             # 최고가 추적 시작: 현재 1차 익절 가격을 초기 최고가로 기록
             db_client.update_peak_price(trade_id, current_price)
@@ -112,11 +112,11 @@ def check_active_trades():
                 symbol=name, 
                 buy_price=buy_price, 
                 sell_price=current_price,
-                partial_investment=inv_amt * 0.5, 
-                partial_quantity=qty * 0.5,
-                remaining_investment=inv_amt * 0.5,
-                remaining_quantity=qty * 0.5,
-                reason=reason + "\n➡️ 남은 절반은 손절가를 본전으로 올리고 홀딩합니다!",
+                partial_investment=inv_amt * 0.3, 
+                partial_quantity=qty * 0.3,
+                remaining_investment=inv_amt * 0.7,
+                remaining_quantity=qty * 0.7,
+                reason=reason + "\n➡️ 남은 70%는 손절가를 본전으로 올리고 추세를 끝까지 홀딩합니다!",
                 is_profit=True, 
                 currency=currency
             )
@@ -133,8 +133,8 @@ def check_active_trades():
                 peak_price = current_price
                 db_client.update_peak_price(trade_id, peak_price)
                 
-                # 최고점 대비 5% 하락 지점을 새 손절가로 (단, 최소 본전 이상 보장)
-                trailing_stop = peak_price * 0.95
+                # 최고점 대비 10% 하락 지점을 새 손절가로 (단, 최소 본전 이상 보장)
+                trailing_stop = peak_price * 0.90
                 if trailing_stop > stop_loss:
                     db_client.update_trade_stop_loss(trade_id, trailing_stop)
                     print(f"[Trailing] {name} 신고가 {peak_price:,.0f} → 손절가 {trailing_stop:,.0f}로 상향")
@@ -142,7 +142,7 @@ def check_active_trades():
         elif is_final_profit or is_loss:
             reason = "최종 목표가 도달 (전량 익절)" if is_final_profit else "안전 손절가 도달 (전량 손절)"
             if already_partial_sold and is_loss:
-                reason = "트레일링 스탑 (최고점 대비 -5% 도달)"
+                reason = "트레일링 스탑 (최고점 대비 -10% 도달)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
             
             # [실전 매도 처리]

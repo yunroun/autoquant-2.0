@@ -25,7 +25,10 @@ def run_crypto_bot():
     base_position = portfolio_value * config.POSITION_SIZE_PCT
     print(f"[Portfolio] 현재 기준 총 자산: {portfolio_value:,.0f}원 → 1회 최대 매수금(3%): {base_position:,.0f}원")
     
-    if btc_multiplier < 1.0:
+    if btc_multiplier < 0.5:
+        print(f"[Crypto Regime] 비트코인 강력 하락장 감지 (배율 {btc_multiplier:.2f}). 모든 신규 매수를 전면 차단합니다.")
+        return
+    elif btc_multiplier < 1.0:
         print(f"[Crypto Regime] 비트코인 역배열 하락장 감지! 리스크 관리를 위해 투자 비중을 {int(btc_multiplier*100)}%로 축소합니다.")
     else:
         print(f"[Crypto Regime] 비트코인 정배열 상승장. 기본 비중(100%)으로 투자를 진행합니다.")

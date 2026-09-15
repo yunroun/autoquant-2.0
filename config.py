@@ -59,7 +59,7 @@ INVEST_AMOUNT_USD = 1000     # 1,000 달러
 MAX_ADDITIONAL_BUYS = 3
 
 # ATR 기반 목표가/손절가 배수
-ATR_TAKE_PROFIT_MULT = 2.0   # 목표가 = 매수가 + ATR × 2.0
+ATR_TAKE_PROFIT_MULT = 3.0   # 목표가 = 매수가 + ATR × 3.0
 ATR_STOP_LOSS_MULT = 1.0     # 손절가 = 매수가 - ATR × 1.0 (기존 1.5에서 축소)
 
 # 손절 퍼센티지 하드캡 (ATR이 아무리 크더라도 절대 이 이상 잃지 않음)

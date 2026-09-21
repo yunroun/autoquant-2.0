@@ -58,8 +58,8 @@ def check_active_trades():
         currency = "원" if market == "KR" or market == "CRYPTO" else "$"
         
         # === 본전 스탑 (Breakeven Stop) ===
-        # 수익률이 10% 이상 도달했을 때 손절가가 매수가 미만이라면 매수가로 상향
-        if pnl >= 10.0 and stop_loss < buy_price:
+        # 수익률이 7% 이상 도달했을 때 손절가가 매수가 미만이라면 매수가로 상향
+        if pnl >= 7.0 and stop_loss < buy_price:
             db_client.update_trade_stop_loss(trade_id, buy_price)
             stop_loss = buy_price
             print(f"[Breakeven Stop] {name} 수익률 {pnl:.2f}% 도달 → 손절가를 본전({buy_price:,.0f})으로 상향하여 무손실 보장")

@@ -1,7 +1,6 @@
 import sys
 import os
 import itertools
-import json
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from infra import db_client
 from backtesting.data_loader import fetch_crypto_history, fetch_stock_history

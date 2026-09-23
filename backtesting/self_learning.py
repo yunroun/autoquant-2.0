@@ -4,7 +4,6 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from datetime import datetime
-import pandas as pd
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -109,6 +108,7 @@ def run_self_learning():
             print(f"Learned from {ticker} trade: Label={label}, Loss={loss.item():.4f}")
 
         except Exception as e:
+            pass
             print(f"Error learning from trade {trade_id}: {e}")
 
     print("==================================================")

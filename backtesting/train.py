@@ -3,7 +3,6 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
 import numpy as np
-import pandas as pd
 import json
 import sys
 import os
@@ -189,7 +188,7 @@ def train_model(market_type, ticker, epochs=50, batch_size=32):
                     "val_accuracy": val_acc,
                     "model_version": f"LSTM_v1_{ticker}"
                 }).execute()
-        except Exception as e:
+        except Exception:
             pass
             
         # Early Stopping

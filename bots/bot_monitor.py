@@ -264,7 +264,7 @@ def start_monitor():
             try:
                 with open(".monitor_heartbeat", "w") as f:
                     f.write(str(now))
-            except Exception as e:
+            except Exception:
                 pass
             
             # 10초마다 통합 자산 조회 (DB 한도 방어: 1원 이상 변동 시 또는 5분 주기 동기화)

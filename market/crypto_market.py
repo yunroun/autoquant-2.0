@@ -16,7 +16,6 @@ from market.technical_indicators import (
 
 
 def get_top_volume_coins():
-    url = f"{config.UPBIT_API_URL}/ticker"
     market_url = f"{config.UPBIT_API_URL}/market/all"
     try:
         res = requests.get(market_url, timeout=10)

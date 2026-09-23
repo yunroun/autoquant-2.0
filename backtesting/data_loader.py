@@ -1,7 +1,6 @@
 import requests
 import pandas as pd
 import yfinance as yf
-import time
 
 def fetch_crypto_history(ticker, count=200, end_date=None):
     """업비트 과거 일봉 데이터 수집"""

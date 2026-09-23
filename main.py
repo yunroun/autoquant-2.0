@@ -8,6 +8,7 @@ from bots.bot_monitor import start_monitor
 app = Flask(__name__)
 CORS(app)
 
+
 @app.route("/")
 def health_check():
     return "AutoQuant 2.0 Engine is running 24/7!", 200

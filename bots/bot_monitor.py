@@ -12,8 +12,68 @@ from infra import telegram_ui
 # from ai.ai_engine import evaluate_breaking_news
 # from ai.news_fetcher import get_latest_news
 import config
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 
 # last_seen_headlines = {}  # [뉴스 비활성화]
+
+# 하트비트 파일: health_checker.py 와 동일한 프로젝트 루트 절대경로
+HEARTBEAT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".monitor_heartbeat")
+
+ACTIVE_CHECK_INTERVAL = 15      # 익절/손절 감시 주기(초) - 기존 60초에서 단축
+PRICE_FETCH_TIMEOUT = 15        # 한 사이클 내 주식 시세 병렬 조회 최대 대기(초)
+HEARTBEAT_INTERVAL = 5          # 하트비트 스레드 갱신 주기(초)
+LOOP_STALL_LIMIT = 300          # 메인 루프가 이 시간 이상 진행 없으면 하트비트 중단(진짜 행 감지)
+
+_last_progress = time.time()    # 메인 감시 루프의 마지막 진행 시각
+
+
+def _touch_progress():
+    global _last_progress
+    _last_progress = time.time()
+
+
+def _write_heartbeat():
+    try:
+        with open(HEARTBEAT_FILE, "w") as f:
+            f.write(str(time.time()))
+    except Exception:
+        pass
+
+
+def _heartbeat_thread():
+    """경량 하트비트 스레드. 메인 루프가 LOOP_STALL_LIMIT 이상 멈추면 갱신을 중단해
+    헬스체커가 실제 감시 정지를 감지할 수 있게 한다(일시적 지연 오탐만 방지)."""
+    while True:
+        if time.time() - _last_progress < LOOP_STALL_LIMIT:
+            _write_heartbeat()
+        time.sleep(HEARTBEAT_INTERVAL)
+
+
+def _prefetch_prices(active_trades):
+    """활성 포지션 시세를 한 번에 조회: 코인은 일괄 호출, 주식은 병렬+타임아웃."""
+    prices = {}
+    crypto_tickers = [t['ticker'] for t in active_trades if t['market'] == "CRYPTO"]
+    if crypto_tickers:
+        try:
+            prices.update(crypto_market.get_current_crypto_prices(crypto_tickers))
+        except Exception as e:
+            print(f"[Prefetch] 코인 일괄 시세 실패: {e}")
+
+    stock_tickers = list({t['ticker'] for t in active_trades if t['market'] != "CRYPTO"})
+    if stock_tickers:
+        ex = ThreadPoolExecutor(max_workers=min(8, len(stock_tickers)))
+        futs = {ex.submit(stock_market.get_current_stock_price, tk): tk for tk in stock_tickers}
+        done, not_done = futures_wait(futs, timeout=PRICE_FETCH_TIMEOUT)
+        for f in done:
+            try:
+                prices[futs[f]] = f.result()
+            except Exception:
+                prices[futs[f]] = 0.0
+        for f in not_done:
+            print(f"[Prefetch] {futs[f]} 시세 조회 시간 초과 - 이번 사이클 건너뜀")
+        ex.shutdown(wait=False)  # 지연 스레드를 기다리지 않음
+    return prices
 
 def check_active_trades():
     print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 실시간 익절/손절 감시 중...")
@@ -28,7 +88,11 @@ def check_active_trades():
     
     # 원격 긴급 매도(pending_sell)는 start_monitor에서 5초마다 별도로 감시합니다.
 
+    prefetched = _prefetch_prices(active_trades)
+    _touch_progress()
+
     for trade in active_trades:
+        _touch_progress()
         ticker = trade['ticker']
         if ticker in paused_tickers:
             print(f"[{ticker}] 일시정지 상태이므로 감시를 건너뜁니다.")
@@ -42,11 +106,7 @@ def check_active_trades():
         name = trade['name']
         trade_id = trade['id']
         
-        current_price = 0
-        if market == "CRYPTO":
-            current_price = crypto_market.get_current_crypto_price(ticker)
-        else:
-            current_price = stock_market.get_current_stock_price(ticker)
+        current_price = prefetched.get(ticker, 0) or 0
                 
         if current_price == 0:
             continue
@@ -244,8 +304,8 @@ def check_news_for_holdings():
     #         
     #     time.sleep(4)
 
-def start_monitor():
-    last_active_check = 0
+def _capital_sync_loop():
+    """자산 동기화 전용 스레드: 업비트/KIS 조회 지연이 손절 감시 루프를 막지 않도록 분리."""
     last_capital_check = 0
     last_reported_capital = None
     last_capital_sync = 0
@@ -255,17 +315,8 @@ def start_monitor():
     KIS_SYNC_INTERVAL = 30  # 30초
     while True:
         try:
-            # 5초마다 긴급 매도 명령 감시
-            check_pending_sells()
-            
             now = time.time()
             
-            # 하트비트 갱신 (헬스체커용)
-            try:
-                with open(".monitor_heartbeat", "w") as f:
-                    f.write(str(now))
-            except Exception:
-                pass
             
             # 10초마다 통합 자산 조회 (DB 한도 방어: 1원 이상 변동 시 또는 5분 주기 동기화)
             if now - last_capital_check >= 10:
@@ -311,10 +362,30 @@ def start_monitor():
                     print(f"자산 동기화 에러: {e}")
                 last_capital_check = now
 
-            # 1분(60초)마다 일반 익절/손절 감시 및 현재가 갱신
-            if now - last_active_check >= 60:
+        except Exception as e:
+            print(f"Error in capital sync: {e}")
+        time.sleep(5)
+
+
+def start_monitor():
+    last_active_check = 0
+    _touch_progress()
+    _write_heartbeat()
+    threading.Thread(target=_heartbeat_thread, daemon=True, name="heartbeat").start()
+    threading.Thread(target=_capital_sync_loop, daemon=True, name="capital-sync").start()
+    while True:
+        try:
+            # 5초마다 긴급 매도 명령 감시
+            check_pending_sells()
+            _touch_progress()
+
+            now = time.time()
+
+            # 15초마다 일반 익절/손절 감시 및 현재가 갱신
+            if now - last_active_check >= ACTIVE_CHECK_INTERVAL:
                 check_active_trades()
                 last_active_check = now
+            _touch_progress()
                 
             # [뉴스 비활성화] 15분마다 보유 종목 긴급 속보 감시 — 자동 손절로 대체
             # if now - last_news_check >= 900:

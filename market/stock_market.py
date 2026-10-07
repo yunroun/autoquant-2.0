@@ -66,21 +66,21 @@ def fetch_stock_data(ticker):
         return None
 
 
+_KR_SUFFIX_CACHE = {}  # {종목코드: ".KS" | ".KQ"} - 불필요한 2차 호출 방지
+PRICE_HTTP_TIMEOUT = 5   # 현재가 조회 yfinance 타임아웃(초)
+
+
 def get_current_stock_price(ticker):
     try:
         if ticker.isdigit():
-            yf_ticker = f"{ticker}.KS"
-            t = yf.Ticker(yf_ticker)
-            df = t.history(period="1d")
-            
-            if df.empty:
-                yf_ticker = f"{ticker}.KQ"
-                t = yf.Ticker(yf_ticker)
-                df = t.history(period="1d")
-        else:
-            yf_ticker = ticker
-            t = yf.Ticker(yf_ticker)
-            df = t.history(period="1d")
+            suffixes = [_KR_SUFFIX_CACHE[ticker]] if ticker in _KR_SUFFIX_CACHE else [".KS", ".KQ"]
+            for suffix in suffixes:
+                df = yf.Ticker(f"{ticker}{suffix}").history(period="1d", timeout=PRICE_HTTP_TIMEOUT)
+                if not df.empty:
+                    _KR_SUFFIX_CACHE[ticker] = suffix
+                    return float(df["Close"].iloc[-1])
+            return 0.0
+        df = yf.Ticker(ticker).history(period="1d", timeout=PRICE_HTTP_TIMEOUT)
 
         if not df.empty:
             return float(df["Close"].iloc[-1])

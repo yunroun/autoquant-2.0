@@ -6,6 +6,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from infra.telegram_ui import send_telegram_message
 
 HEARTBEAT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".monitor_heartbeat")
+HEARTBEAT_TIMEOUT = 240  # 다운 판정 임계값(초). 연속 2회 감지 시 경보
 
 # KIS 자산 메모리 캐시 (API 호출 제한 방어용)
 _kis_capital_cache = 0.0
@@ -81,6 +82,8 @@ def check_health():
     last_alert_time = 0
     last_reported_capital = None
     last_capital_sync = 0
+    consecutive_stale = 0   # 연속 하트비트 지연 감지 횟수
+    is_down = False         # 다운 경보를 발송한 상태인지 (복구 알림용)
 
     global _kis_capital_cache, _kis_last_sync
 
@@ -95,18 +98,30 @@ def check_health():
                     if content:
                         last_heartbeat = float(content)
 
-                        # 2분(120초) 이상 하트비트가 없으면 다운으로 간주
-                        if now - last_heartbeat > 120:
+                        # 4분(240초) 이상 지연이 연속 2회 감지되면 다운으로 간주
+                        if now - last_heartbeat > HEARTBEAT_TIMEOUT:
+                            consecutive_stale += 1
+                        else:
+                            if is_down:
+                                rec = "✅ **[복구 완료] bot_monitor 정상 응답 재개** ✅\n\n감시 봇의 하트비트가 다시 갱신되고 있습니다. 손절/익절 감시가 정상 동작 중입니다."
+                                send_telegram_message(rec, bot_type="crypto")
+                                send_telegram_message(rec, bot_type="stock")
+                                print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 감시 봇 복구 알림 발송!")
+                                is_down = False
+                            consecutive_stale = 0
+
+                        if consecutive_stale >= 2:
                             # 알람 도배 방지 (1시간에 1번만 발송)
                             if now - last_alert_time > 3600:
                                 msg = "🚨 **[긴급] bot_monitor 다운 감지!** 🚨\n\n"
-                                msg += "감시 봇(bot_monitor)의 응답이 2분 이상 없습니다.\n"
+                                msg += "감시 봇(bot_monitor)의 응답이 4분 이상 없습니다.\n"
                                 msg += "서버에 접속하여 PM2 상태(`pm2 logs bot-monitor`)를 즉시 확인하세요.\n"
                                 msg += "이 상태에서는 손절/익절이 작동하지 않습니다!"
                                 send_telegram_message(msg, bot_type="crypto")
                                 send_telegram_message(msg, bot_type="stock")
                                 print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 감시 봇 다운 경고 발송!")
                                 last_alert_time = now
+                                is_down = True
 
             # ── 업비트 자산 조회 (매 루프, 10초 주기) ────────────────────
             try:

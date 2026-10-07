@@ -48,6 +48,29 @@ def get_current_crypto_price(ticker):
         print(f"[Crypto API Error] get_current_crypto_price failed for {ticker}: {e}")
     return 0.0
 
+
+def get_current_crypto_prices(tickers):
+    """여러 코인 현재가를 업비트 /ticker?markets=A,B,C 한 번의 호출로 조회. {입력 ticker: 가격} 반환."""
+    result = {}
+    if not tickers:
+        return result
+    mapping = {(t if t.startswith("KRW-") else f"KRW-{t}"): t for t in tickers}
+    try:
+        url = f"{config.UPBIT_API_URL}/ticker?markets={','.join(mapping.keys())}"
+        res = requests.get(url, timeout=5)
+        if res.ok:
+            for item in res.json():
+                orig = mapping.get(item.get("market"))
+                if orig is not None:
+                    result[orig] = float(item["trade_price"])
+    except Exception as e:
+        print(f"[Crypto API Error] get_current_crypto_prices failed: {e}")
+    # 일괄 조회에서 누락된 종목(상장폐지 등 부분 실패)은 개별 조회로 보완
+    for t in tickers:
+        if t not in result:
+            result[t] = get_current_crypto_price(t)
+    return result
+
 def get_btc_trend_multiplier():
     """비트코인의 현재 일봉(EMA20) 추세를 파악하여 코인 투자 배율을 반환 (상승장 1.0, 하락장 0.3)"""
     try:

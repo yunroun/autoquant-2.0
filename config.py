@@ -74,6 +74,16 @@ RE_ENTRY_COOLDOWN_HOURS = 24
 # 7일 누적 상승률 차단 필터 (FOMO 방지)
 ENTRY_BLOCK_7D_GAIN_PCT = 0.25
 
+# 조기 중간 익절 (Early Take-Profit): +9% 도달 시 25% 선제 익절, 잔여 물량 손절선을 본전 이상으로 고정
+EARLY_TP_PCT = 9.0
+EARLY_TP_RATIO = 0.25
+
+# BTC 레짐 필터 완충: BTC 현재가가 일봉 EMA20 x (1 + 버퍼) 를 초과해야만 신규 코인 매수 허용
+BTC_REGIME_BUFFER = 0.015
+
+# 일일(UTC 기준) 신규 코인 진입 종목 수 상한 (알트 동시 진입 쏠림 방지)
+MAX_NEW_CRYPTO_PER_DAY = 2
+
 # ==========================================
 # 3. 투자 대상 종목 (Target Markets)
 # ==========================================

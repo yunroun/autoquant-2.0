@@ -46,6 +46,21 @@ def get_active_trades():
         print(f"[DB Error] get_active_trades failed: {e}")
         return []
 
+def count_new_crypto_entries_today():
+    """
+    오늘(UTC 00:00 이후) 신규 진입한 코인 종목 수를 반환합니다.
+    분할 익절 기록은 buy_time 이 동일하게 복제되므로 (ticker, buy_time) 기준으로 중복 제거합니다.
+    조회 실패 시 안전을 위해 상한 값을 반환해 신규 진입을 막습니다(fail-closed).
+    """
+    try:
+        supabase = get_supabase()
+        today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        rows = supabase.table("trades").select("ticker,buy_time").eq("market", "CRYPTO").gte("buy_time", today_start).execute().data
+        return len({(r["ticker"], r["buy_time"]) for r in rows})
+    except Exception as e:
+        print(f"[DB Error] count_new_crypto_entries_today failed: {e}")
+        return getattr(config, 'MAX_NEW_CRYPTO_PER_DAY', 2)
+
 def get_sold_trades(limit=10, market=None):
     try:
         supabase = get_supabase()

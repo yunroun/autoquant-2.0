@@ -88,10 +88,10 @@ def get_btc_trend_multiplier():
         ema20 = df['close'].ewm(span=20, adjust=False).mean().iloc[-1]
         current_price = df['close'].iloc[-1]
         
-        if current_price > ema20:
-            return 1.0  # 상승장: 100% 투자
+        if current_price > ema20 * (1 + getattr(config, 'BTC_REGIME_BUFFER', 0.015)):
+            return 1.0  # 상승장: EMA20 대비 +1.5% 이상 이탈 지지 확인 시에만 100% 투자
         else:
-            return 0.3  # 하락장: 30% 축소
+            return 0.0  # 하락장 또는 경계선 구간: 신규 매수 전면 차단
     except Exception as e:
         print(f"[Crypto BTC Trend Error] {e}")
         return 1.0

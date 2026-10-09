@@ -136,6 +136,55 @@ def check_active_trades():
         inv_amt = float(trade.get('investment_amount', 1000000))
         qty = float(trade.get('quantity', inv_amt / buy_price))
         
+        # === 조기 중간 익절 (Early Take-Profit) ===
+        # +9% 도달 시 보유 수량의 25% 선제 익절. 잔여 75% 의 손절선은 본전(진입가) 이상으로 고정하고,
+        # 기존 ATR 목표가는 '2차 목표가'로 유지(partial_sold=True 이므로 재도달 시 전량 익절, 트레일링 -10% 적용).
+        # 단, 이미 목표가에 도달했거나(1차 익절 로직 우선) 손절 조건이면 건너뜀.
+        early_tp_pct = getattr(config, 'EARLY_TP_PCT', 9.0)
+        early_tp_ratio = getattr(config, 'EARLY_TP_RATIO', 0.25)
+        if (pnl >= early_tp_pct and not already_partial_sold
+                and current_price < target_price and not is_loss):
+            reason = f"조기 중간 익절 (+{early_tp_pct:.0f}% 도달, {int(early_tp_ratio*100)}% 분할 익절)"
+            print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
+
+            # [실전 매도 처리]
+            if market == "CRYPTO" and getattr(config, 'LIVE_CRYPTO', False):
+                import market.upbit_api as upbit_api
+                success, actual_price, msg_api = upbit_api.sell_market_order(ticker, qty * early_tp_ratio)
+                if not success:
+                    print(f"[Crypto] 실전 매도(조기 익절) 실패: {msg_api}")
+                    continue
+                if actual_price > 0:
+                    current_price = actual_price
+            elif market != "CRYPTO" and getattr(config, 'LIVE_STOCK', False):
+                # 향후 주식 증권사 API 연동 지점
+                pass
+
+            # 25% 매도 기록 + 잔여 수량 갱신 + partial_sold 플래그
+            db_client.update_trade_partial_sell(trade, current_price, reason, sold_ratio=early_tp_ratio)
+
+            # 잔여 물량 손절선을 최소 본전(진입가) 이상으로 강제 고정 (기존 손절선이 더 높으면 유지)
+            locked_stop = max(stop_loss, buy_price)
+            db_client.update_trade_stop_loss(trade_id, locked_stop)
+            # 트레일링 기준 최고가 초기화
+            db_client.update_peak_price(trade_id, current_price)
+
+            msg = telegram_ui.format_partial_sell_notification(
+                market_type="코인" if market == "CRYPTO" else "주식",
+                symbol=name,
+                buy_price=buy_price,
+                sell_price=current_price,
+                partial_investment=inv_amt * early_tp_ratio,
+                partial_quantity=qty * early_tp_ratio,
+                remaining_investment=inv_amt * (1 - early_tp_ratio),
+                remaining_quantity=qty * (1 - early_tp_ratio),
+                reason=reason + "\n➡️ 남은 물량은 손절가를 본전 이상으로 고정하고 2차 목표가까지 추세를 추종합니다.",
+                is_profit=True,
+                currency=currency
+            )
+            telegram_ui.send_telegram_message(msg, bot_type="crypto" if market == "CRYPTO" else "stock")
+            continue
+
         if is_first_profit:
             reason = "1차 목표가 도달 (30% 분할 익절)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")

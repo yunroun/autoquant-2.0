@@ -26,7 +26,7 @@ def run_crypto_bot():
     print(f"[Portfolio] 현재 기준 총 자산: {portfolio_value:,.0f}원 → 1회 최대 매수금(3%): {base_position:,.0f}원")
     
     if btc_multiplier < 0.5:
-        print(f"[Crypto Regime] 비트코인 강력 하락장 감지 (배율 {btc_multiplier:.2f}). 모든 신규 매수를 전면 차단합니다.")
+        print(f"[Crypto Regime] BTC 강력 하락장/경계선 감지 (배율 {btc_multiplier:.2f}, EMA20 +{getattr(config, 'BTC_REGIME_BUFFER', 0.015)*100:.1f}% 미달). 모든 신규 매수를 전면 차단합니다.")
         return
     elif btc_multiplier < 1.0:
         print(f"[Crypto Regime] 비트코인 역배열 하락장 감지! 리스크 관리를 위해 투자 비중을 {int(btc_multiplier*100)}%로 축소합니다.")
@@ -52,6 +52,11 @@ def run_crypto_bot():
     # 다중 매수 로직 (최대 10개 슬롯 제한)
     # ---------------------------
     ai_eval_count = 0
+
+    # [일일 신규 코인 진입 상한] 동일 UTC 날짜에 신규 진입한 종목 수를 제한 (물타기는 포함하지 않음)
+    max_new_per_day = getattr(config, 'MAX_NEW_CRYPTO_PER_DAY', 2)
+    new_entries_today = db_client.count_new_crypto_entries_today()
+    print(f"[Crypto] 오늘(UTC) 신규 진입: {new_entries_today}/{max_new_per_day}개")
     for best in candidates:
         active_trades = db_client.get_active_trades()
         crypto_trades = [t for t in active_trades if t.get("market") == "CRYPTO"]
@@ -83,6 +88,12 @@ def run_crypto_bot():
         if ticker_id_check in cooldown_tickers:
             print(f"[Cooldown] {best['name']} 재진입 금지 기간({config.COOLDOWN_DAYS}일) 중. 스킵합니다.")
             continue
+
+        # [일일 신규 진입 상한 체크] 이미 보유 중인 종목(물타기 후보)은 상한 대상이 아니다
+        held_crypto_tickers = {t["ticker"] for t in crypto_trades}
+        if ticker_id_check not in held_crypto_tickers and new_entries_today >= max_new_per_day:
+            print(f"[Crypto] 일일 신규 진입 상한({max_new_per_day}개) 도달. 오늘(UTC) 추가 신규 매수를 중단합니다.")
+            break
             
         print(f"\n[Crypto] 1차 기술적 분석 합격: {best['name']} (점수: {best['score']}점). AI 분석을 시작합니다...")
         
@@ -229,6 +240,7 @@ def run_crypto_bot():
                 investment_amount=investment_amount,
                 quantity=quantity,
             )
+            new_entries_today += 1
             
             format_price = f"{new_avg_price:,.0f}"
             format_target = f"{target_price:,.0f}"

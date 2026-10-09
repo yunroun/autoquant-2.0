@@ -38,7 +38,9 @@ class PricePredictorLSTM(nn.Module):
         # 마지막 시점(t=sequence_length)의 출력만 사용
         out = out[:, -1, :]
         
-        out = self.bn(out)
+        # Batch Normalization (단일 샘플인 경우 eval 모드가 아니면 에러가 발생하므로 shape 체크)
+        if out.size(0) > 1 or not self.training:
+            out = self.bn(out)
         out = self.fc1(out)
         out = self.relu(out)
         out = self.dropout(out)

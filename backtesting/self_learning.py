@@ -70,7 +70,7 @@ def run_self_learning():
                 continue
                 
             # Take the very last sequence as the state at buy_time
-            state_tensor = torch.tensor(X[-1:], dtype=torch.float32).to(device)
+            state_tensor = X[-1:].clone().detach().to(dtype=torch.float32).to(device)
             label_tensor = torch.tensor([[label]], dtype=torch.float32).to(device)
 
             # Load appropriate model
@@ -86,6 +86,8 @@ def run_self_learning():
             # Fine-tune the model with a very low learning rate (Experience Replay)
             optimizer = optim.Adam(model.parameters(), lr=0.0001)
             model.train()
+            # 단일 샘플 학습 시 BatchNorm1d의 'Expected more than 1 value per channel' 에러 방지
+            model.bn.eval()
             
             # 1 epoch of reinforcement
             optimizer.zero_grad()

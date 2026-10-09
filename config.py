@@ -47,9 +47,21 @@ CRYPTO_TELEGRAM_CHAT_ID = os.environ.get("CRYPTO_TELEGRAM_CHAT_ID", "")
 INITIAL_VIRTUAL_BUDGET = 10000000  # 1,000만 원
 
 # 1회 매수 시 투입 비율 (총 자산 대비 고정 비율 포지션 사이징)
-# 총 자산이 1,000만 원이면 → 1회 매수금 = 30만 원
-# 총 자산이 800만 원으로 줄면 → 1회 매수금 = 24만 원 (자동 방어)
-POSITION_SIZE_PCT = 0.03  # 총 자산의 3%
+# 총 자산이 920만 원이면 → 1회 기본 매수금 = 92만 원 (자동 방어: 자산이 줄면 금액도 비례 감소)
+POSITION_SIZE_PCT = 0.10  # 총 자산의 10% (기존 3%)
+
+# 언더사이징 방지: AI 비중/변동성 페널티가 적용돼도 1회 매수금은 아래 하한 이상 보장
+# 하한 = max(총자산 × MIN_POSITION_PCT, MIN_POSITION_KRW), 단 1회 기본 매수금(POSITION_SIZE_PCT)을 넘지 않음
+MIN_POSITION_PCT = 0.05      # 총 자산의 5% 이상
+MIN_POSITION_KRW = 500000    # 또는 50만 원 이상 (둘 중 큰 값)
+
+# 자산군별 동시 최대 보유 종목 수 (주식 4 + 코인 3 = 7종 × 10% = 최대 약 70%)
+MAX_STOCK_POSITIONS = 4
+MAX_CRYPTO_POSITIONS = 3
+
+# 전체 포트폴리오 총 투자 비중 상한 (신규 매수/물타기 모두 적용, 현금 최소 30% 보존)
+MAX_TOTAL_EXPOSURE_PCT = 0.70
+USD_KRW_FALLBACK = 1350  # 포트폴리오 환산용 고정 환율(배분 판단 전용)
 
 # 레거시 (물타기 한도 계산용 폴백)
 INVEST_AMOUNT_KRW = 1000000  # 100만 원

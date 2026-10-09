@@ -60,8 +60,9 @@ def run_crypto_bot():
     for best in candidates:
         active_trades = db_client.get_active_trades()
         crypto_trades = [t for t in active_trades if t.get("market") == "CRYPTO"]
-        if len(crypto_trades) >= 10:
-            print("[Crypto] 최대 코인 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
+        max_crypto_positions = getattr(config, 'MAX_CRYPTO_POSITIONS', 3)
+        if len(crypto_trades) >= max_crypto_positions:
+            print(f"[Crypto] 최대 코인 보유 가능 종목 수({max_crypto_positions}개)에 도달하여 추가 매수를 중단합니다.")
             break
             
         if best["score"] < 10:
@@ -116,8 +117,16 @@ def run_crypto_bot():
         atr = best.get("atr", best["price"] * 0.05)  
         
         # [AI 가치 기반 포지션 사이징] 
-        # 매수 기준금(자산의 3%) × 비트코인 추세 배율 × AI 권장 비중(0.0~1.0)
-        investment_amount = base_position * btc_multiplier * ai_ratio
+        # 매수 기준금(자산의 10%) × 비트코인 추세 배율 × AI 권장 비중(0.0~1.0)
+        # 단 언더사이징 방지 하한(자산의 5% 또는 50만 원) 보장
+        investment_amount = db_client.calc_position_krw(portfolio_value, ai_ratio, btc_multiplier)
+
+        # [총 투자 비중 상한] 현재 투자금 + 이번 매수금이 총자산의 MAX_TOTAL_EXPOSURE_PCT 를 넘으면 매수 보류
+        invested_krw = db_client.get_invested_krw(active_trades)
+        max_total_krw = portfolio_value * getattr(config, 'MAX_TOTAL_EXPOSURE_PCT', 0.70)
+        if invested_krw + investment_amount > max_total_krw:
+            print(f"[Crypto] 총 투자 비중 상한 도달 (투자 {invested_krw:,.0f}원 + 신규 {investment_amount:,.0f}원 > 한도 {max_total_krw:,.0f}원). 매수를 보류합니다.")
+            continue
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]

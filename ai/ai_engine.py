@@ -14,10 +14,9 @@ from infra import db_client
 # ==========================================
 # [무료 등급] 30초에 1회 호출 제한
 # [기존 방식] 429 에러 발생 후 35초 대기 → 재시도 (주식 봇처럼 연속 호출 시 실패 가능)
-# [현재 방식] 호출 전에 마지막 호출로부터 30초가 지났는지 확인 → 안 지났으면 먼저 대기
-# [유료 전환 시] MIN_CALL_INTERVAL을 1~5초로 줄이거나 이 함수를 통째로 제거하면 됩니다.
-MIN_CALL_INTERVAL = 32  # 무료 등급 기준 (30초 + 여유 2초)
-MAX_RETRIES = 1          # 만약을 위한 재시도 (보통 안 쓰임)
+# [유료 전환 (Tier 1 종량제)] 분당 수천 회 허용되므로 대기 간격을 2초로 대폭 단축
+MIN_CALL_INTERVAL = 2  # Tier 1 종량제 기준
+MAX_RETRIES = 2
 LOCK_FILE = os.path.join(os.path.dirname(__file__), "gemini_lock.txt")
 
 def _get_last_call_time():

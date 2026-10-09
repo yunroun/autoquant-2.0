@@ -46,6 +46,34 @@ def get_active_trades():
         print(f"[DB Error] get_active_trades failed: {e}")
         return []
 
+def calc_position_krw(portfolio_value, ai_ratio, multiplier=1.0):
+    """
+    1회 매수금(KRW) 산정: 총자산 × POSITION_SIZE_PCT × 레짐 배율 × AI 권장 비중.
+    언더사이징 방지를 위해 하한(max(총자산 × MIN_POSITION_PCT, MIN_POSITION_KRW))을 보장하되,
+    1회 기본 매수금(POSITION_SIZE_PCT)을 초과하지 않는다. 매수 거절(ai_ratio<=0, 배율 0)은 0 반환.
+    """
+    if ai_ratio <= 0 or multiplier <= 0:
+        return 0.0
+    base = portfolio_value * config.POSITION_SIZE_PCT
+    floor_amt = max(portfolio_value * getattr(config, 'MIN_POSITION_PCT', 0.05),
+                    getattr(config, 'MIN_POSITION_KRW', 500000))
+    floor_amt = min(floor_amt, base)
+    return max(base * multiplier * ai_ratio, floor_amt)
+
+def get_invested_krw(active_trades=None):
+    """활성 포지션의 총 투자금(KRW 환산). 미국주식 investment_amount 는 USD 이므로 고정 환율로 환산."""
+    if active_trades is None:
+        active_trades = get_active_trades()
+    fx = getattr(config, 'USD_KRW_FALLBACK', 1350)
+    total = 0.0
+    for t in active_trades:
+        try:
+            inv = float(t.get("investment_amount", 0) or 0)
+        except (TypeError, ValueError):
+            inv = 0.0
+        total += inv * fx if t.get("market") == "US" else inv
+    return total
+
 def count_new_crypto_entries_today():
     """
     오늘(UTC 00:00 이후) 신규 진입한 코인 종목 수를 반환합니다.

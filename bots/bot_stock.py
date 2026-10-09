@@ -19,7 +19,7 @@ def run_stock_bot():
         print("[Stock] 현재 열려있는 주식 시장이 없거나 추천할 만한 종목이 없습니다. (개장 시간 외)")
         return
 
-    # [고정 비율 포지션 사이징] 총 자산 대비 3%씩 투자
+    # [고정 비율 포지션 사이징] 총 자산 대비 POSITION_SIZE_PCT(10%)씩 투자
     portfolio_value = db_client.get_portfolio_value()
     base_position_krw = portfolio_value * config.POSITION_SIZE_PCT
     print(f"[Portfolio] 현재 총 자산: {portfolio_value:,.0f}원 → 1회 기본 매수금: {base_position_krw:,.0f}원")
@@ -39,8 +39,9 @@ def run_stock_bot():
     for best in all_candidates:
         active_trades = db_client.get_active_trades()
         stock_trades = [t for t in active_trades if t.get("market") in ("US", "KR")]
-        if len(stock_trades) >= 10:
-            print("[Stock] 최대 주식 보유 가능 종목 수(10개)에 도달하여 추가 매수를 중단합니다.")
+        max_stock_positions = getattr(config, 'MAX_STOCK_POSITIONS', 4)
+        if len(stock_trades) >= max_stock_positions:
+            print(f"[Stock] 최대 주식 보유 가능 종목 수({max_stock_positions}개)에 도달하여 추가 매수를 중단합니다.")
             break
             
         if best["score"] < 10:
@@ -78,12 +79,21 @@ def run_stock_bot():
         currency = "원" if is_kr else "$"
         
         # [AI 가치 기반 포지션 사이징]
-        # 매수 기준금(자산의 3%) × AI 권장 비중(0.0~1.0)
+        # 매수 기준금(자산의 10%) × AI 권장 비중(0.0~1.0), 단 언더사이징 방지 하한(자산의 5% 또는 50만 원) 보장
         # 미국 주식은 환율 변환 (1,350원/달러 기준)
+        position_krw = db_client.calc_position_krw(portfolio_value, ai_ratio)
+
+        # [총 투자 비중 상한] 현재 투자금 + 이번 매수금이 총자산의 MAX_TOTAL_EXPOSURE_PCT 를 넘으면 매수 보류
+        invested_krw = db_client.get_invested_krw(active_trades)
+        max_total_krw = portfolio_value * getattr(config, 'MAX_TOTAL_EXPOSURE_PCT', 0.70)
+        if invested_krw + position_krw > max_total_krw:
+            print(f"[Stock] 총 투자 비중 상한 도달 (투자 {invested_krw:,.0f}원 + 신규 {position_krw:,.0f}원 > 한도 {max_total_krw:,.0f}원). 매수를 보류합니다.")
+            continue
+
         if is_kr:
-            investment_amount = base_position_krw * ai_ratio
+            investment_amount = position_krw
         else:
-            investment_amount = (base_position_krw * ai_ratio) / 1350  # KRW → USD 변환
+            investment_amount = position_krw / 1350  # KRW → USD 변환
         quantity = investment_amount / best["price"]
 
         ticker_id = best["name"].split("(")[-1].replace(")", "").strip() if "(" in best["name"] else best["name"]

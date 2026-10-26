@@ -74,6 +74,28 @@ def get_invested_krw(active_trades=None):
         total += inv * fx if t.get("market") == "US" else inv
     return total
 
+def count_stock_slots(active_trades=None):
+    """
+    주식(KR/US) 슬롯 사용량을 (물리적 보유 종목 수, 가중 슬롯 수) 로 반환합니다.
+    1차 익절을 마쳤고 손절선이 매수가 이상으로 잠긴 '무손실(risk-free)' 종목은
+    STOCK_RISKFREE_SLOT_WEIGHT(기본 0.5) 만 슬롯을 차지합니다. 그 외 종목은 1.0.
+    """
+    if active_trades is None:
+        active_trades = get_active_trades()
+    weight = getattr(config, 'STOCK_RISKFREE_SLOT_WEIGHT', 0.5)
+    raw = 0
+    weighted = 0.0
+    for t in active_trades:
+        if t.get("market") not in ("US", "KR"):
+            continue
+        raw += 1
+        try:
+            risk_free = bool(t.get("partial_sold")) and float(t.get("stop_loss") or 0) >= float(t.get("buy_price") or 0) > 0
+        except (TypeError, ValueError):
+            risk_free = False
+        weighted += weight if risk_free else 1.0
+    return raw, weighted
+
 def count_new_crypto_entries_today():
     """
     오늘(UTC 00:00 이후) 신규 진입한 코인 종목 수를 반환합니다.

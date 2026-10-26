@@ -3,15 +3,28 @@ import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-from market.stock_market import get_stock_candidates, is_kr_market_open, is_us_market_open
+from market.stock_market import get_stock_candidates, is_kr_market_open, is_us_market_open, get_stock_regime_multiplier
 from ai.ai_translator import translate_to_beginner
 from infra.telegram_ui import send_telegram_message, format_buy_recommendation, format_additional_buy_notification
 from infra import db_client
 
 
 def run_stock_bot():
-    candidates_kr = get_stock_candidates("KR") if is_kr_market_open() else []
-    candidates_us = get_stock_candidates("US") if is_us_market_open() else []
+    # [주식 시장 레짐 필터] 시장 대표 지수가 EMA20 아래로 꺾이면 신규 매수 차단/축소 (코인 BTC 필터와 동일 철학)
+    regime_mult = {}
+    candidates_kr, candidates_us = [], []
+    if is_kr_market_open():
+        regime_mult["KR"] = get_stock_regime_multiplier("KR")
+        if regime_mult["KR"] > 0:
+            candidates_kr = get_stock_candidates("KR")
+        else:
+            print("[Stock Regime] 한국 시장 약세(지수 EMA20 대폭 하회). 한국 주식 신규 매수를 전면 차단합니다.")
+    if is_us_market_open():
+        regime_mult["US"] = get_stock_regime_multiplier("US")
+        if regime_mult["US"] > 0:
+            candidates_us = get_stock_candidates("US")
+        else:
+            print("[Stock Regime] 미국 시장 약세(지수 EMA20 대폭 하회). 미국 주식 신규 매수를 전면 차단합니다.")
 
     all_candidates = candidates_kr + candidates_us
 
@@ -38,10 +51,15 @@ def run_stock_bot():
     ai_eval_count = 0
     for best in all_candidates:
         active_trades = db_client.get_active_trades()
-        stock_trades = [t for t in active_trades if t.get("market") in ("US", "KR")]
-        max_stock_positions = getattr(config, 'MAX_STOCK_POSITIONS', 4)
-        if len(stock_trades) >= max_stock_positions:
-            print(f"[Stock] 최대 주식 보유 가능 종목 수({max_stock_positions}개)에 도달하여 추가 매수를 중단합니다.")
+        # [가중 슬롯] 무손실(1차 익절+본전스탑 락) 종목은 0.5슬롯만 차지. 단, 물리적 보유 수 하드캡은 절대 초과 불가
+        raw_slots, weighted_slots = db_client.count_stock_slots(active_trades)
+        max_stock_positions = getattr(config, 'MAX_STOCK_POSITIONS', 5)
+        hard_cap = getattr(config, 'MAX_STOCK_POSITIONS_HARD', 7)
+        if raw_slots >= hard_cap:
+            print(f"[Stock] 물리적 최대 보유 종목 수({hard_cap}개)에 도달하여 추가 매수를 중단합니다.")
+            break
+        if weighted_slots >= max_stock_positions:
+            print(f"[Stock] 가중 슬롯 한도 도달 ({weighted_slots:.1f}/{max_stock_positions}, 보유 {raw_slots}종목). 추가 매수를 중단합니다.")
             break
             
         if best["score"] < 10:
@@ -82,6 +100,11 @@ def run_stock_bot():
         # 매수 기준금(자산의 10%) × AI 권장 비중(0.0~1.0), 단 언더사이징 방지 하한(자산의 5% 또는 50만 원) 보장
         # 미국 주식은 환율 변환 (1,350원/달러 기준)
         position_krw = db_client.calc_position_krw(portfolio_value, ai_ratio)
+        # [시장 레짐 배율] 약세 구간(축소 모드)에서는 하한 보정 이후에도 매수금을 레짐 배율만큼 축소
+        market_regime = regime_mult.get(best["market"], 1.0)
+        if market_regime < 1.0:
+            position_krw *= market_regime
+            print(f"[Stock Regime] {best['name']} 시장 약세 구간 → 매수금 {int(market_regime*100)}%로 축소 ({position_krw:,.0f}원)")
 
         # [총 투자 비중 상한] 현재 투자금 + 이번 매수금이 총자산의 MAX_TOTAL_EXPOSURE_PCT 를 넘으면 매수 보류
         invested_krw = db_client.get_invested_krw(active_trades)

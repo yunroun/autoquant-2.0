@@ -55,9 +55,28 @@ POSITION_SIZE_PCT = 0.10  # 총 자산의 10% (기존 3%)
 MIN_POSITION_PCT = 0.05      # 총 자산의 5% 이상
 MIN_POSITION_KRW = 500000    # 또는 50만 원 이상 (둘 중 큰 값)
 
-# 자산군별 동시 최대 보유 종목 수 (주식 4 + 코인 3 = 7종 × 10% = 최대 약 70%)
-MAX_STOCK_POSITIONS = 4
+# 자산군별 동시 최대 보유 종목 수
+# 주식은 '가중 슬롯' 방식: 이미 1차 익절 후 손절선이 본전 이상으로 잠긴(무손실) 종목은
+# STOCK_RISKFREE_SLOT_WEIGHT 만큼만 슬롯을 차지한다. (가중 합계 < MAX_STOCK_POSITIONS 일 때 신규 매수 허용)
+# 단, 물리적 보유 종목 수는 MAX_STOCK_POSITIONS_HARD 를 절대 넘지 않는다. (총 투자 비중 70% 상한도 별도 적용)
+MAX_STOCK_POSITIONS = 5
+STOCK_RISKFREE_SLOT_WEIGHT = 0.5
+MAX_STOCK_POSITIONS_HARD = 7
 MAX_CRYPTO_POSITIONS = 3
+
+# 주식 시장 레짐 필터 (코인의 BTC EMA20 필터와 동일 철학)
+# 시장별 대표 지수가 일봉 EMA20 대비 얼마나 위/아래에 있는지(gap)로 신규 매수 배율을 결정한다.
+#  - gap >= STOCK_REGIME_FULL_GAP        : 배율 1.0 (정상 매수)
+#  - STOCK_REGIME_BLOCK_GAP <= gap < FULL : 배율 STOCK_REGIME_REDUCED_MULT (매수금 축소)
+#  - gap < STOCK_REGIME_BLOCK_GAP        : 배율 0.0 (신규 매수/물타기 전면 차단)
+# 지수가 여러 개면 가장 약한(gap 최소) 지수를 기준으로 한다.
+STOCK_REGIME_INDEXES = {
+    "KR": ["^KS11", "^KQ11"],   # KOSPI, KOSDAQ
+    "US": ["^GSPC", "^IXIC"],   # S&P500, NASDAQ
+}
+STOCK_REGIME_FULL_GAP = 0.0
+STOCK_REGIME_BLOCK_GAP = -0.03
+STOCK_REGIME_REDUCED_MULT = 0.5
 
 # 전체 포트폴리오 총 투자 비중 상한 (신규 매수/물타기 모두 적용, 현금 최소 30% 보존)
 MAX_TOTAL_EXPOSURE_PCT = 0.70

@@ -1,9 +1,0 @@
-Access key
-yhvkm5ipEEWGuoBKU6nlRaNLSfNmQQwxUsOArlpL
-
-Secret key
-cyCS0quBUr2CLu6xCbwOxWe2ofhnYxmv279VrTn6
-
-
-AWS 서버 배포 명령어
-cd ~/autoquant && git pull origin main && pm2 restart bot-scheduler && pm2 restart bot-monitor && pm2 restart health-checker

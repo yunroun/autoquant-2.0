@@ -8,6 +8,12 @@ venv/
 # Environment & Secrets
 .env
 *.env
+.env.*
+!.env.example
+*key*.txt
+*secret*.txt
+*.pem
+*.key
 
 # Legacy local data files (migrated to Supabase)
 ai_logs.json

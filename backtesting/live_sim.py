@@ -407,8 +407,18 @@ class Instrument:
         score, reason, ratio, atr = evaluate_score(r["close"], r["ema20"], r["ema50"], r["ema120"],
                                                    r["rsi"], r["macd_hist"], r["atr"])
         g7 = r["gain7"] if r["gain7"] == r["gain7"] else 0.0
+        c = r["close"]
+        if c > r["ema20"] > r["ema50"] > r["ema120"]:
+            trend = "full"            # 완전 정배열 (+5)
+        elif c > r["ema50"]:
+            trend = "partial"         # EMA50 위 단기 반등 (+2)
+        elif c < r["ema120"]:
+            trend = "down"            # 역배열 (-2)
+        else:
+            trend = "mixed"
         return {"score": score, "reason": reason, "ratio": ratio, "atr": float(atr),
-                "close": r["close"], "gain7": g7}
+                "close": c, "gain7": g7, "trend": trend, "dist_ema20": c / r["ema20"] - 1,
+                "rsi": r["rsi"], "macd_hist": r["macd_hist"]}
 
 
 class RegimeSeries:
@@ -431,13 +441,23 @@ class RegimeSeries:
         return self.close[i] / self.ema20[i] - 1
 
 
-def btc_multiplier(btc: Optional[RegimeSeries], d):
+def btc_multiplier(btc: Optional[RegimeSeries], d, buffer: Optional[float] = None,
+                   reduced_floor: Optional[float] = None, reduced_mult: float = 0.5):
+    """운영: BTC 종가가 EMA20 × (1 + buffer) 초과면 1.0, 아니면 0.0 (차단).
+
+    reduced_floor 를 주면(P3 실험용) reduced_floor < gap <= buffer 구간은 reduced_mult 로 축소 진입.
+    """
     if btc is None:
         return 1.0                       # 운영: 조회 실패 시 1.0 (fail-open)
     gap = btc.gap_asof(d)
     if gap is None:
         return 1.0
-    return 1.0 if gap > getattr(config, "BTC_REGIME_BUFFER", 0.015) else 0.0
+    buf = getattr(config, "BTC_REGIME_BUFFER", 0.015) if buffer is None else buffer
+    if gap > buf:
+        return 1.0
+    if reduced_floor is not None and gap > reduced_floor:
+        return reduced_mult
+    return 0.0
 
 
 def stock_regime_multiplier(series: List[RegimeSeries], d):
@@ -455,6 +475,7 @@ def stock_regime_multiplier(series: List[RegimeSeries], d):
 # ==========================================
 # 시뮬레이션 엔진
 # ==========================================
+MARKETS = ("KR", "US", "CRYPTO")
 DEFAULT_FEE = {"CRYPTO": 0.0005, "KR": 0.00015, "US": 0.001}   # 편도 수수료 (근사치, 파라미터)
 DEFAULT_SELL_TAX = {"KR": 0.0020}                               # 국내 주식 매도 거래세 (근사치)
 
@@ -476,6 +497,14 @@ class SimConfig:
     chase_limit: float = 1.015       # 시가 > 신호 종가 × 1.015 → 추격 매수 취소
     be_band_pct: float = 0.5         # |포지션 수익률| <= 0.5% 를 본전으로 분류
     close_open_at_end: bool = True
+    # --- 실험용 (기본값 = 운영 규칙) ---
+    exit_params_by_market: Dict[str, ExitParams] = field(default_factory=dict)    # 시장별 청산 규칙 (없으면 exit_params)
+    entry_params_by_market: Dict[str, EntryParams] = field(default_factory=dict)  # 시장별 목표가/손절 폭 (하드캡 포함)
+    min_tech_score: Dict[str, int] = field(default_factory=lambda: {"KR": 10, "US": 10, "CRYPTO": 10})
+    gain7_limit: Optional[float] = config.ENTRY_BLOCK_7D_GAIN_PCT   # 코인 7일 상승률 진입 차단 (None = 해제)
+    btc_buffer: float = getattr(config, "BTC_REGIME_BUFFER", 0.015)
+    btc_reduced_floor: Optional[float] = None    # 설정 시 floor < gap <= buffer 는 축소 진입
+    btc_reduced_mult: float = 0.5
 
 
 @dataclass
@@ -543,9 +572,17 @@ class Simulator:
         self.realized_by_day: Dict[Tuple[date, str], float] = {}
         self.new_crypto_by_day: Dict[date, int] = {}
         self.stats = {"chase_cancel": 0, "signals": 0, "orders": 0, "adds": 0, "killswitch_days": 0,
-                      "regime_block_days": {"CRYPTO": 0, "KR": 0, "US": 0}}
+                      "regime_block_days": {"CRYPTO": 0, "KR": 0, "US": 0}, "regime_reduced_days": {"CRYPTO": 0}}
+        self.realized_by_market: Dict[str, float] = {m: 0.0 for m in MARKETS}
+        self.market_curve: Dict[str, List[float]] = {m: [] for m in MARKETS}   # 시장별 (실현 + 미실현) 손익
 
     # ---------- helpers ----------
+    def _xp(self, market) -> ExitParams:
+        return self.cfg.exit_params_by_market.get(market, self.cfg.exit_params)
+
+    def _ep(self, market) -> EntryParams:
+        return self.cfg.entry_params_by_market.get(market, self.cfg.entry_params)
+
     def _fxm(self, market):
         return self.cfg.fx if market == "US" else 1.0
 
@@ -586,12 +623,12 @@ class Simulator:
             new_qty = pos.qty + qty
             new_inv = pos.invested + invested
             avg = new_inv / new_qty
-            target, stop = initial_levels(avg, order.atr, self.cfg.entry_params)
+            target, stop = initial_levels(avg, order.atr, self._ep(m))
             pos = replace(pos, qty=new_qty, invested=new_inv, buy_price=avg, target=target, stop=stop, atr=order.atr)
             rec.adds += 1
             self.stats["adds"] += 1
         else:
-            target, stop = initial_levels(price, order.atr, self.cfg.entry_params)
+            target, stop = initial_levels(price, order.atr, self._ep(m))
             pos = Position(order.inst.ticker, m, qty, price, invested, target, stop, atr=order.atr)
             rec = PositionRecord(order.inst.ticker, m, bar.day, price, stop, target)
         rec.qty_bought += qty
@@ -613,6 +650,7 @@ class Simulator:
             rec.proceeds_krw += proceeds * self._fxm(m)
             self.cash += proceeds * self._fxm(m)
             self.realized_krw += pnl_krw
+            self.realized_by_market[m] = self.realized_by_market.get(m, 0.0) + pnl_krw
             gk = (d, self._group(m))
             self.realized_by_day[gk] = self.realized_by_day.get(gk, 0.0) + pnl_krw
             rec.fills.append({"date": d.isoformat(), "reason": f.reason, "qty": f.qty, "price": f.price,
@@ -633,7 +671,7 @@ class Simulator:
                 continue
             rec.mfe_pct = max(rec.mfe_pct, (bar.high / pos.buy_price - 1) * 100)
             rec.mae_pct = min(rec.mae_pct, (bar.low / pos.buy_price - 1) * 100)
-            new_pos, fills = exit_step(pos, bar, self.cfg.exit_params)
+            new_pos, fills = exit_step(pos, bar, self._xp(pos.market))
             if fills:
                 self._apply_fills(key, pos, rec, fills, d)
             if new_pos is None:
@@ -648,10 +686,15 @@ class Simulator:
             if b is not None:
                 self.last_close[(inst.market, inst.ticker)] = b.close
         mv = 0.0
-        for key, (pos, _rec) in self.open.items():
+        unreal = {m: 0.0 for m in MARKETS}
+        for key, (pos, rec) in self.open.items():
             px = self.last_close.get(key, pos.buy_price)
-            mv += pos.qty * px * self._fxm(pos.market)
+            fx = self._fxm(pos.market)
+            mv += pos.qty * px * fx
+            unreal[pos.market] = unreal.get(pos.market, 0.0) + (pos.qty * px - rec.cost_basis_native) * fx
         self.equity_curve.append((d, self.cash + mv))
+        for m in MARKETS:
+            self.market_curve[m].append(self.realized_by_market.get(m, 0.0) + unreal.get(m, 0.0))
 
     # ---------- signals ----------
     def _kill_switch(self, d, group, pv):
@@ -670,10 +713,12 @@ class Simulator:
         if not cands:
             return
         pv = self.portfolio_value()
-        mult = btc_multiplier(self.btc, d)
-        if mult < 0.5:
+        mult = btc_multiplier(self.btc, d, self.cfg.btc_buffer, self.cfg.btc_reduced_floor, self.cfg.btc_reduced_mult)
+        if mult <= 0:
             self.stats["regime_block_days"]["CRYPTO"] += 1
             return
+        if mult < 1.0:
+            self.stats["regime_reduced_days"]["CRYPTO"] += 1
         if self._kill_switch(d, "CRYPTO", pv):
             self.stats["killswitch_days"] += 1
             return
@@ -685,9 +730,9 @@ class Simulator:
                 sum(1 for o in self.pending if o.inst.market == "CRYPTO" and not o.is_add)
             if n_crypto >= config.MAX_CRYPTO_POSITIONS:
                 break
-            if sig["score"] < 10:
+            if sig["score"] < self.cfg.min_tech_score.get("CRYPTO", 10):
                 break
-            if sig["gain7"] > config.ENTRY_BLOCK_7D_GAIN_PCT:
+            if self.cfg.gain7_limit is not None and sig["gain7"] > self.cfg.gain7_limit:
                 continue
             if self.last_sell.get(("CRYPTO", inst.ticker)) == d:          # 24h 재진입 쿨다운 근사
                 continue
@@ -747,7 +792,7 @@ class Simulator:
             raw, weighted = self._stock_slots()
             if raw >= config.MAX_STOCK_POSITIONS_HARD or weighted >= config.MAX_STOCK_POSITIONS:
                 break
-            if sig["score"] < 10:
+            if sig["score"] < self.cfg.min_tech_score.get(market, 10):
                 break
             if self.loss_cooldown.get((market, inst.ticker), date.min) > d:
                 continue
@@ -805,7 +850,14 @@ class Simulator:
         return self.report()
 
     def report(self):
-        return summarize(self.closed, self.equity_curve, self.cfg, self.stats)
+        rep = summarize(self.closed, self.equity_curve, self.cfg, self.stats)
+        cap = self.cfg.initial_capital
+        for m in MARKETS:
+            b = rep["by_market"].setdefault(m, {"positions": 0})
+            # 공용 시드 대비 시장별 기여 수익률·MDD (세 시장 기여 수익률 합 = 총수익률)
+            b["contrib_return_pct"] = self.realized_by_market.get(m, 0.0) / cap * 100
+            b["mdd_pct"] = max_drawdown_pct([cap + v for v in self.market_curve[m]] or [cap])
+        return rep
 
 
 # ==========================================
@@ -846,13 +898,18 @@ def _agg(recs, band):
     }
 
 
+def max_drawdown_pct(values):
+    peak, mdd = values[0], 0.0
+    for v in values:
+        peak = max(peak, v)
+        mdd = max(mdd, (peak - v) / peak * 100 if peak > 0 else 0.0)
+    return mdd
+
+
 def summarize(closed: List[PositionRecord], equity_curve, cfg: SimConfig, stats=None):
     band = cfg.be_band_pct
     eq = [v for _, v in equity_curve] or [cfg.initial_capital]
-    peak, mdd = eq[0], 0.0
-    for v in eq:
-        peak = max(peak, v)
-        mdd = max(mdd, (peak - v) / peak * 100 if peak > 0 else 0.0)
+    mdd = max_drawdown_pct(eq)
     # 운영 DB 와 같은 '행 단위'(분할 청산 1건 = 1행) 집계 → 측정 착시 비교용
     rows = [(f["price"] - f["buy_price"]) * f["qty"] for r in closed for f in r.fills]
     row_wins = sum(1 for x in rows if x > 0)
@@ -869,6 +926,8 @@ def summarize(closed: List[PositionRecord], equity_curve, cfg: SimConfig, stats=
                               "win_rate": row_wins / (row_wins + row_losses) if (row_wins + row_losses) else None},
         "engine_stats": stats or {},
         "exit_params": asdict(cfg.exit_params),
+        "exit_params_by_market": {m: asdict(p) for m, p in cfg.exit_params_by_market.items()},
+        "entry_params_by_market": {m: asdict(p) for m, p in cfg.entry_params_by_market.items()},
     }
     return out
 

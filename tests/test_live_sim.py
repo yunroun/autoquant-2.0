@@ -165,18 +165,53 @@ def flat_rows(start, n, price=100.0):
 class TestEngine(unittest.TestCase):
     D0 = date(2026, 1, 1)
 
-    def make_sim(self, extra_bars, no_costs=True):
+    def make_sim(self, extra_bars, no_costs=True, score=14, **cfg_over):
         rows = flat_rows(self.D0, 130)
         signal_day = rows[-1]["date"]
         for i, (o, h, l, c) in enumerate(extra_bars, start=1):
             rows.append({"date": signal_day + timedelta(days=i), "open": o, "high": h, "low": l, "close": c, "volume": 1})
         inst = ls.Instrument("KR", "033780", "KT&G", rows)
-        sig = {"score": 14, "reason": "t", "ratio": 1.0, "atr": 2.5, "close": 100.0, "gain7": 0.0}
+        sig = {"score": score, "reason": "t", "ratio": 1.0, "atr": 2.5, "close": 100.0, "gain7": 0.0}
         inst.signal = lambda d: sig if d == signal_day else None
-        cfg = ls.SimConfig(start=signal_day, end=rows[-1]["date"])
+        cfg = ls.SimConfig(start=signal_day, end=rows[-1]["date"], **cfg_over)
         if no_costs:
             cfg.fee, cfg.sell_tax, cfg.slippage = {}, {}, 0.0
         return ls.Simulator([inst], cfg), cfg
+
+    def test_market_specific_entry_params_keep_hard_cap(self):
+        ep = ls.EntryParams(atr_sl_mult=2.0)                         # 2.0 ATR = -5% (하드캡 -7% 안쪽)
+        sim, _ = self.make_sim([(100, 101, 99, 100)], entry_params_by_market={"KR": ep})
+        sim.run()
+        self.assertAlmostEqual(sim.closed[0].initial_stop, 95.0)
+        ep_wide = ls.EntryParams(atr_sl_mult=4.0)                    # -10% 요청 → 하드캡 -7% 로 제한
+        sim, _ = self.make_sim([(100, 101, 99, 100)], entry_params_by_market={"KR": ep_wide})
+        sim.run()
+        self.assertAlmostEqual(sim.closed[0].initial_stop, 93.0)
+
+    def test_market_specific_exit_params(self):
+        bars = [(100, 101, 99.5, 100.5), (100.5, 107.2, 100.2, 107), (106, 106, 99, 99.5)]
+        sim, _ = self.make_sim(bars, exit_params_by_market={"KR": ExitParams(be_trigger_pct=None)})
+        sim.run()
+        self.assertEqual(sim.closed[0].exit_reason, ls.R_END)        # 본전 스탑 비활성 → 99 에서 안 팔림
+        sim, _ = self.make_sim(bars, exit_params_by_market={"CRYPTO": ExitParams(be_trigger_pct=None)})
+        sim.run()
+        self.assertEqual(sim.closed[0].exit_reason, ls.R_BE)         # 다른 시장 설정은 KR 에 영향 없음
+
+    def test_min_tech_score(self):
+        sim, _ = self.make_sim([(100, 101, 99, 100)], score=9)
+        sim.run()
+        self.assertEqual(sim.closed, [])                             # 운영 기준 10점 미만 → 미진입
+        sim, _ = self.make_sim([(100, 101, 99, 100)], score=9, min_tech_score={"KR": 8})
+        sim.run()
+        self.assertEqual(len(sim.closed), 1)
+
+    def test_market_contribution_and_mdd(self):
+        sim, _ = self.make_sim([(100, 101, 99, 100), (99, 99.5, 96, 96.5)])
+        rep = sim.run()
+        kr = rep["by_market"]["KR"]
+        self.assertAlmostEqual(kr["contrib_return_pct"], rep["total_return_pct"])
+        self.assertGreater(kr["mdd_pct"], 0)
+        self.assertEqual(rep["by_market"]["CRYPTO"]["contrib_return_pct"], 0.0)
 
     def test_next_open_entry_and_stop_exit_minus_1R(self):
         sim, cfg = self.make_sim([(100, 101, 99, 100), (99, 99.5, 96, 96.5)])
@@ -257,6 +292,11 @@ class TestRegime(unittest.TestCase):
         self.assertEqual(ls.btc_multiplier(up, d), 1.0)
         self.assertEqual(ls.btc_multiplier(flat, d), 0.0)       # EMA20 + 1.5% 미달
         self.assertEqual(ls.btc_multiplier(None, d), 1.0)       # 운영과 같은 fail-open
+        # P3 실험: 축소 진입 구간 / 버퍼 0
+        self.assertEqual(ls.btc_multiplier(flat, d, 0.015, -0.015, 0.5), 0.5)   # gap 0 ∈ (-1.5%, +1.5%]
+        self.assertEqual(ls.btc_multiplier(flat, d, 0.0), 0.0)                  # gap 0 은 '> 0' 아님
+        down = self.series([100.0] * 39 + [97.0])
+        self.assertEqual(ls.btc_multiplier(down, d, 0.015, -0.015, 0.5), 0.0)   # -1.5% 미만은 차단 유지
 
     def test_stock_regime_levels(self):
         d = date(2026, 1, 1) + timedelta(days=39)

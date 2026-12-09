@@ -6,6 +6,10 @@ LLM 이 숫자를 만들지 않으므로 기준이 매주 동일하다. 해설�
 
 집계 기준
   - 청산: status='sold' 이고 sell_time 이 [기간 시작, 기간 끝) 인 행. 분할 익절은 별도 행으로 기록되므로 각각 1건으로 센다.
+    (= '행 단위'. 분할 익절 1건이 승 1건으로 잡혀 승률이 부풀려지므로 아래 '포지션 단위'를 함께 표시한다)
+  - 포지션 단위: 같은 position_id(sql/v8, 없으면 시장+티커+buy_time) 의 청산 행을 1건으로 묶는다.
+    포지션 수익률 = 합산 손익 / 합산 매수금, |수익률| <= 0.5% 는 본전. R = 수익률 / 최초 손절 폭(initial_stop 이 있는 건만).
+    기간 경계에 걸친 포지션은 기간 내 청산 행만 묶인다.
   - 손익(KRW): (sell_price - buy_price) × quantity. 미국 주식(US)은 × USD/KRW 환율.
   - 승/패/본전: 손익 > +1원 승, < -1원 패, 그 사이 본전(BE). 승률은 BE 제외 (승 / (승+패)).
   - PF: 총이익 / |총손실|. 손실이 0 이면 None(표시는 '∞' 또는 '-').
@@ -26,6 +30,7 @@ from infra import db_client
 KST = timezone(timedelta(hours=9))
 PERIOD_DAYS = 7
 BE_THRESHOLD_KRW = 1.0
+POSITION_BE_BAND_PCT = 0.5
 MARKETS = ("KR", "US", "CRYPTO")
 MARKET_LABEL = {"KR": "국내주식", "US": "미국주식", "CRYPTO": "코인"}
 
@@ -98,6 +103,69 @@ def compute_closed_stats(sold_rows, fx):
     total["by_market"] = {m: _finish_bucket(b) for m, b in by_market.items()}
     total["live_count"] = live_count
     total["trades"] = trades
+    return total
+
+
+def position_key(row):
+    """청산 행 → 포지션 묶음 키. v8 position_id 우선, 없으면 (시장, 티커, buy_time)."""
+    pid = row.get("position_id")
+    if pid:
+        return str(pid)
+    return f"{row.get('market')}|{row.get('ticker')}|{row.get('buy_time')}"
+
+
+def group_positions(sold_rows, fx):
+    """청산 행 → 포지션 목록 [{key, market, ticker, cost_krw, pnl_krw, ret_pct, r_multiple, rows}]."""
+    groups = {}
+    for r in sold_rows or []:
+        g = groups.setdefault(position_key(r), {"rows": []})
+        g["rows"].append(r)
+    out = []
+    for key, g in groups.items():
+        rows = g["rows"]
+        first = rows[0]
+        market = first.get("market") or "?"
+        fx_m = fx if market == "US" else 1.0
+        cost = sum(_f(r.get("buy_price")) * _f(r.get("quantity")) * fx_m for r in rows)
+        pnl = sum(db_client.trade_pnl_krw(r, fx) for r in rows)
+        ret_pct = pnl / cost * 100 if cost > 0 else 0.0
+        buy = _f(first.get("buy_price"))
+        init_stop = _f(first.get("initial_stop"))
+        risk_pct = (buy - init_stop) / buy * 100 if buy > 0 and 0 < init_stop < buy else None
+        out.append({
+            "key": key, "market": market, "ticker": first.get("ticker"),
+            "cost_krw": cost, "pnl_krw": pnl, "ret_pct": ret_pct,
+            "r_multiple": (ret_pct / risk_pct) if risk_pct else None,
+            "rows": len(rows), "is_live": bool(first.get("is_live")),
+        })
+    return out
+
+
+def _position_bucket(positions, band):
+    n = len(positions)
+    wins = [p for p in positions if p["ret_pct"] > band]
+    losses = [p for p in positions if p["ret_pct"] < -band]
+    gp = sum(p["pnl_krw"] for p in positions if p["pnl_krw"] > 0)
+    gl = sum(p["pnl_krw"] for p in positions if p["pnl_krw"] < 0)
+    rs = [p["r_multiple"] for p in positions if p["r_multiple"] is not None]
+    decided = len(wins) + len(losses)
+    return {
+        "count": n, "wins": len(wins), "losses": len(losses), "breakeven": n - decided,
+        "win_rate": (len(wins) / decided) if decided else None,
+        "breakeven_ratio": ((n - decided) / n) if n else None,
+        "profit_factor": (gp / abs(gl)) if gl < 0 else None,
+        "gross_profit": round(gp, 2), "gross_loss": round(gl, 2), "net_pnl": round(gp + gl, 2),
+        "expectancy_R": (sum(rs) / len(rs)) if rs else None, "r_count": len(rs),
+    }
+
+
+def compute_position_stats(sold_rows, fx, band=POSITION_BE_BAND_PCT):
+    """포지션 단위 집계 (분할 익절 행을 1건으로 묶음): 승률·본전 비율·PF·R 기대값, 전체/시장별."""
+    positions = group_positions(sold_rows, fx)
+    total = _position_bucket(positions, band)
+    total["by_market"] = {m: _position_bucket([p for p in positions if p["market"] == m], band)
+                          for m in sorted({p["market"] for p in positions})}
+    total["be_band_pct"] = band
     return total
 
 
@@ -199,8 +267,18 @@ def format_message(record):
         f"기간: {start:%m/%d %H:%M} ~ {end:%m/%d %H:%M} KST",
         "",
         "<b>1. 청산 성과 (7일)</b>",
-        f"▪️ 청산 {s['count']}건: 승 {s['wins']} / 패 {s['losses']} / 본전 {s['breakeven']}",
-        f"▪️ 승률(본전 제외): {_pct(s['win_rate'])} | PF: {_pf(s)}",
+    ]
+    pl = s.get("position_level")
+    if pl and pl["count"]:
+        r_text = "-" if pl["expectancy_R"] is None else f"{pl['expectancy_R']:+.2f}R (n={pl['r_count']})"
+        lines += [
+            f"▪️ <b>포지션 단위</b> {pl['count']}건: 승 {pl['wins']} / 패 {pl['losses']} / 본전 {pl['breakeven']}",
+            f"▪️ 포지션 승률(본전 제외): {_pct(pl['win_rate'])} | PF: {_pf(pl)} | 본전 비율: {_pct(pl['breakeven_ratio'])}",
+            f"▪️ R 기대값: {r_text}",
+        ]
+    lines += [
+        f"▪️ 행 단위(분할 익절 각 1건) {s['count']}건: 승 {s['wins']} / 패 {s['losses']} / 본전 {s['breakeven']}",
+        f"▪️ 행 단위 승률(본전 제외): {_pct(s['win_rate'])} | PF: {_pf(s)}",
         f"▪️ 실현 손익: {_krw(s['net_pnl'])} (이익 {_krw(s['gross_profit'])} / 손실 {_krw(s['gross_loss'])})",
     ]
     for m in MARKETS:
@@ -238,6 +316,7 @@ def build_weekly_briefing(now, sold_rows, active_rows, regime, fx):
     end = now.astimezone(timezone.utc)
     start = end - timedelta(days=PERIOD_DAYS)
     stats = compute_closed_stats(sold_rows, fx)
+    stats["position_level"] = compute_position_stats(sold_rows, fx)
     positions = compute_open_positions(active_rows, fx)
     record = {
         "week_key": iso_week_key(now),

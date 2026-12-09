@@ -227,7 +227,18 @@ class TestCryptoBuyGuards(unittest.TestCase):
         self.candidates = mock.patch.object(bot_crypto, "get_crypto_candidates", return_value=[]).start()
         self.buy = mock.patch.object(upbit_api, "buy_market_order", return_value=(True, 100.0, 1.0, "매수 성공")).start()
         mock.patch.object(db_client, "set_global_pause", return_value=True).start()
+        # v8: run_crypto_bot 이 bot_settings(시장·모드 ON/OFF)를 직접 읽는다. 컬럼 없는 설정 = 기존 동작(모두 ON)
+        self.settings = mock.patch.object(db_client, "get_bot_settings",
+                                          return_value={"global_pause": False, "paused_tickers": []}).start()
         self.addCleanup(mock.patch.stopall)
+
+    def test_settings_fetch_failure_blocks_new_entries(self):
+        self.settings.return_value = {"global_pause": True, "paused_tickers": [], "_fetch_failed": True}
+        with mock.patch.object(config, "LIVE_CRYPTO", True), \
+             mock.patch.object(upbit_api, "get_total_krw_value", return_value=10_000_000) as cap:
+            bot_crypto.run_crypto_bot()
+        cap.assert_not_called()
+        self.candidates.assert_not_called()
 
     def test_live_mode_upbit_capital_failure_blocks_buy(self):
         with mock.patch.object(config, "LIVE_CRYPTO", True), \

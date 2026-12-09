@@ -1,5 +1,15 @@
 import { useEffect, useState, useRef } from 'react'
 import { supabase } from './lib/supabase'
+import { groupSoldPositions, positionStats, rowStats, BE_BAND_PCT } from './lib/positionStats'
+
+// 시장별 신규 진입 토글 (sql/v8 bot_settings 컬럼). OFF 는 신규 매수만 막고 보유 감시·긴급 매도는 계속된다.
+const MARKET_CONTROLS = [
+  { market: 'CRYPTO', label: '코인', live: 'crypto_live_enabled', virtual: 'crypto_virtual_enabled' },
+  { market: 'KR', label: '국내 주식', live: 'kr_live_enabled', virtual: 'kr_virtual_enabled' },
+  { market: 'US', label: '미국 주식', live: 'us_live_enabled', virtual: 'us_virtual_enabled' },
+]
+const CONTROL_COLUMNS = MARKET_CONTROLS.flatMap(c => [c.live, c.virtual])
+const LIVE_CAP_CEILING_KRW = 100000000   // config.LIVE_CRYPTO_CAP_CEILING_KRW / SQL CHECK 와 동일
 import { Activity, TrendingUp, TrendingDown, Clock, Briefcase, PieChart as PieChartIcon, BarChart2, DollarSign, ChevronLeft, ChevronRight, Brain, AlertTriangle, Power, PauseCircle, PlayCircle, ShieldAlert } from 'lucide-react'
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts'
 
@@ -31,6 +41,15 @@ function App() {
   const [loginOpen, setLoginOpen] = useState(false)
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
+
+  // 실전 소액 캡 입력 초안 (편집 중에는 5초 폴링 값으로 덮어쓰지 않음)
+  const [capDraft, setCapDraft] = useState({ order: '', exposure: '' })
+  const [capDirty, setCapDirty] = useState(false)
+  useEffect(() => {
+    if (capDirty) return
+    const fmt = (v) => (v === null || v === undefined ? '' : String(Math.round(Number(v))))
+    setCapDraft({ order: fmt(botSettings.live_crypto_max_order_krw), exposure: fmt(botSettings.live_crypto_max_exposure_krw) })
+  }, [botSettings.live_crypto_max_order_krw, botSettings.live_crypto_max_exposure_krw, capDirty])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
@@ -111,12 +130,19 @@ function App() {
 
       const { data: settingsData } = await supabase.from('bot_settings').select('*').eq('id', 1).single()
       if (settingsData) {
-        setBotSettings({ 
-          global_pause: settingsData.global_pause, 
+        const controls = {}
+        for (const col of CONTROL_COLUMNS) controls[col] = settingsData[col] === undefined ? true : settingsData[col] !== false
+        setBotSettings({
+          global_pause: settingsData.global_pause,
           paused_tickers: settingsData.paused_tickers || [],
           live_capital: settingsData.live_capital || 0,
           upbit_capital: settingsData.upbit_capital || 0,
           kis_capital: settingsData.kis_capital || 0,
+          ...controls,
+          live_crypto_max_order_krw: settingsData.live_crypto_max_order_krw ?? null,
+          live_crypto_max_exposure_krw: settingsData.live_crypto_max_exposure_krw ?? null,
+          // v8 SQL 적용 여부 (토글 컬럼이 응답에 있는지)
+          v8_controls: Object.prototype.hasOwnProperty.call(settingsData, 'crypto_live_enabled'),
         })
       }
     } catch (err) {
@@ -284,6 +310,50 @@ function App() {
     }
   }
 
+  // bot_settings 부분 갱신 (낙관적 반영 → 실패 시 되돌림). 권한은 v7/v8 RLS + 컬럼 GRANT 가 최종 판단
+  const updateBotSettings = async (patch, label) => {
+    const prev = {}
+    for (const k of Object.keys(patch)) prev[k] = botSettings[k]
+    setBotSettings(p => ({ ...p, ...patch }))
+    const { error: updateError } = await supabase.from('bot_settings')
+      .update({ ...patch, updated_at: new Date().toISOString() }).eq('id', 1)
+    if (updateError) {
+      console.error(updateError)
+      setBotSettings(p => ({ ...p, ...prev }))
+      const hint = /PGRST204|column/i.test(`${updateError.code} ${updateError.message}`) ? '\n(sql/v8 마이그레이션 적용 여부를 확인하세요)' : ''
+      alert(`${label} 변경 실패: ${updateError.message}${permissionHint(updateError)}${hint}`)
+      return false
+    }
+    return true
+  }
+
+  const toggleMarketMode = async (control, mode) => {
+    const col = control[mode]
+    const next = !botSettings[col]
+    const modeLabel = mode === 'live' ? '실전' : '가상'
+    if (mode === 'live' && next && !window.confirm(`[${control.label}] 실전 신규 진입을 켭니다.\n실제 주문은 EC2 의 LIVE_* 설정이 True 일 때만 나갑니다. 계속할까요?`)) return
+    if (!next && !window.confirm(`[${control.label}] ${modeLabel} 신규 진입을 끕니다.\n보유 포지션의 익절/손절 감시는 계속됩니다. 계속할까요?`)) return
+    await updateBotSettings({ [col]: next }, `${control.label} ${modeLabel} 진입`)
+  }
+
+  const saveLiveCaps = async () => {
+    const parse = (s, label) => {
+      const t = String(s ?? '').replace(/[,\s원]/g, '')
+      if (t === '') return { value: null }
+      const v = Number(t)
+      if (!Number.isFinite(v) || v < 0 || v > LIVE_CAP_CEILING_KRW) return { error: `${label}: 0 ~ ${LIVE_CAP_CEILING_KRW.toLocaleString()}원 사이 숫자로 입력하세요 (비우면 제한 없음)` }
+      return { value: Math.round(v) }
+    }
+    const order = parse(capDraft.order, '1회 주문 상한')
+    const exposure = parse(capDraft.exposure, '총 노출 상한')
+    if (order.error || exposure.error) {
+      alert(order.error || exposure.error)
+      return
+    }
+    const ok = await updateBotSettings({ live_crypto_max_order_krw: order.value, live_crypto_max_exposure_krw: exposure.value }, '실전 소액 캡')
+    if (ok) setCapDirty(false)
+  }
+
   const emergencySell = async (trade) => {
     if (!trade || trade.status !== 'active') {
       alert('활성 상태의 거래만 긴급 매도할 수 있습니다.')
@@ -378,65 +448,15 @@ function App() {
   const activeTrades = filteredTrades.filter(t => t.status === 'active' || t.status === 'pending_sell')
   
   const rawSoldTrades = filteredTrades.filter(t => t.status === 'sold');
-  const groupedSoldMap = new Map();
-  
-  rawSoldTrades.forEach(t => {
-    const key = `${t.ticker}_${t.buy_time}`;
-    if (!groupedSoldMap.has(key)) {
-      groupedSoldMap.set(key, {
-        id: key,
-        market: t.market,
-        ticker: t.ticker,
-        name: t.name,
-        buy_price: t.buy_price,
-        buy_time: t.buy_time,
-        parts: [],
-        total_quantity: 0,
-        total_invested: 0,
-        total_returned: 0,
-        latest_sell_time: t.sell_time || t.buy_time,
-        combined_reason: []
-      });
-    }
-    const group = groupedSoldMap.get(key);
-    group.parts.push(t);
-    group.total_quantity += t.quantity;
-    group.total_invested += (t.buy_price * t.quantity);
-    group.total_returned += (t.sell_price * t.quantity);
-    
-    if (new Date(t.sell_time || t.buy_time) > new Date(group.latest_sell_time)) {
-      group.latest_sell_time = t.sell_time || t.buy_time;
-    }
-    if (t.sell_reason && !group.combined_reason.includes(t.sell_reason)) {
-      group.combined_reason.push(t.sell_reason);
-    }
-  });
-
-  const soldTrades = Array.from(groupedSoldMap.values()).map(g => {
-    return {
-      ...g,
-      sell_price: g.total_returned / g.total_quantity,
-      sell_time: g.latest_sell_time,
-      sell_reason: g.combined_reason.join(' + '),
-      quantity: g.total_quantity,
-      investment_amount: g.total_invested,
-      parts: g.parts.sort((a, b) => new Date(a.sell_time || a.buy_time) - new Date(b.sell_time || b.buy_time))
-    };
-  }).sort((a, b) => new Date(b.sell_time) - new Date(a.sell_time));
-  
-  const winTrades = soldTrades.filter(t => t.sell_price > t.buy_price)
-  const lossTrades = soldTrades.filter(t => t.sell_price <= t.buy_price)
-  const winRate = soldTrades.length > 0 ? ((winTrades.length / soldTrades.length) * 100).toFixed(1) : 0
+  // 포지션 단위 묶음: position_id(sql/v8) 우선, 없으면 시장+티커+buy_time (분할 익절 행을 1건으로)
+  const soldTrades = groupSoldPositions(rawSoldTrades, exchangeRate)
+  const posStats = positionStats(soldTrades)
+  const rowLevel = rowStats(rawSoldTrades)
+  const winRate = posStats.winRate === null ? '-' : (posStats.winRate * 100).toFixed(1)
+  const fmtPct = (v) => (v === null || v === undefined ? '-' : `${(v * 100).toFixed(1)}%`)
 
   let realizedPnL_KRW = 0
-  soldTrades.forEach(t => {
-    const pnl = (t.sell_price - t.buy_price) * t.quantity
-    if (t.market === 'US') {
-      realizedPnL_KRW += (pnl * exchangeRate)
-    } else {
-      realizedPnL_KRW += pnl
-    }
-  })
+  soldTrades.forEach(t => { realizedPnL_KRW += t.pnl_krw })
 
   let totalInvestedKRW = 0
   let totalCurrentValueKRW = 0
@@ -656,6 +676,89 @@ function App() {
         </button>
       </div>
 
+      {/* 관리자 제어판: 시장 × 모드 신규 진입 토글 + 실전 코인 소액 캡 (로그인 시에만 표시, 권한은 RLS 가 최종 판단) */}
+      {session && (activeTab === 'live' || activeTab === 'virtual') && (
+        <div className="glass-card" style={{ marginBottom: '1.5rem', padding: '1rem 1.25rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '0.75rem' }}>
+            <strong style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><ShieldAlert size={16} /> 관리자 제어판 — 신규 진입 ON/OFF</strong>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              OFF 는 신규 매수·물타기만 막습니다. 보유 포지션 익절/손절 감시와 긴급 매도는 계속됩니다.
+            </span>
+          </div>
+          {!botSettings.v8_controls && (
+            <div style={{ fontSize: '0.85rem', color: 'var(--warning)', marginBottom: '0.75rem' }}>
+              ⚠️ sql/v8 마이그레이션이 아직 적용되지 않아 제어 컬럼이 없습니다. (적용 전에는 봇이 모든 시장을 ON 으로 간주)
+            </div>
+          )}
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', textAlign: 'left' }}>
+                  <th style={{ padding: '0.4rem' }}>시장</th>
+                  <th style={{ padding: '0.4rem' }}>실전 (is_live)</th>
+                  <th style={{ padding: '0.4rem' }}>가상 (데이터 수집)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {MARKET_CONTROLS.map(c => (
+                  <tr key={c.market} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                    <td style={{ padding: '0.4rem' }}>{c.label}{c.market !== 'CRYPTO' && <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}> (KIS 주문 미구현 → 실전 불가)</span>}</td>
+                    {['live', 'virtual'].map(mode => {
+                      const on = botSettings[c[mode]] !== false
+                      return (
+                        <td key={mode} style={{ padding: '0.4rem' }}>
+                          <button
+                            onClick={() => toggleMarketMode(c, mode)}
+                            disabled={!botSettings.v8_controls}
+                            style={{
+                              padding: '0.25rem 0.8rem', borderRadius: '1rem', fontWeight: 'bold',
+                              cursor: botSettings.v8_controls ? 'pointer' : 'not-allowed',
+                              background: on ? 'var(--success-glow)' : 'var(--danger-glow)',
+                              color: on ? 'var(--success)' : 'var(--danger)',
+                              border: `1px solid ${on ? 'var(--success)' : 'var(--danger)'}`,
+                            }}
+                          >
+                            {on ? 'ON' : 'OFF'}
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px', flexWrap: 'wrap', marginTop: '1rem' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.8rem', color: 'var(--text-secondary)', gap: '4px' }}>
+              실전 코인 1회 주문 상한 (원)
+              <input type="text" inputMode="numeric" placeholder="비우면 제한 없음" value={capDraft.order}
+                disabled={!botSettings.v8_controls}
+                onChange={e => { setCapDirty(true); setCapDraft(d => ({ ...d, order: e.target.value })) }}
+                style={{ padding: '0.4rem 0.6rem', borderRadius: '8px', width: '12rem' }} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', fontSize: '0.8rem', color: 'var(--text-secondary)', gap: '4px' }}>
+              실전 코인 총 노출 상한 (원)
+              <input type="text" inputMode="numeric" placeholder="비우면 제한 없음" value={capDraft.exposure}
+                disabled={!botSettings.v8_controls}
+                onChange={e => { setCapDirty(true); setCapDraft(d => ({ ...d, exposure: e.target.value })) }}
+                style={{ padding: '0.4rem 0.6rem', borderRadius: '8px', width: '12rem' }} />
+            </label>
+            <button onClick={saveLiveCaps} disabled={!botSettings.v8_controls || !capDirty}
+              style={{ padding: '0.45rem 1rem', borderRadius: '8px', cursor: botSettings.v8_controls && capDirty ? 'pointer' : 'not-allowed' }}>
+              캡 저장
+            </button>
+            {capDirty && (
+              <button onClick={() => setCapDirty(false)} style={{ padding: '0.45rem 1rem', borderRadius: '8px', cursor: 'pointer' }}>되돌리기</button>
+            )}
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+              현재: 1회 {botSettings.live_crypto_max_order_krw == null ? '제한 없음' : formatCurrency(botSettings.live_crypto_max_order_krw, 'KR')}
+              {' / '}총 노출 {botSettings.live_crypto_max_exposure_krw == null ? '제한 없음' : formatCurrency(botSettings.live_crypto_max_exposure_krw, 'KR')}
+              {' '}(상한 {formatCurrency(LIVE_CAP_CEILING_KRW, 'KR')}, 업비트 최소 주문 5,000원 미만이면 주문 안 함)
+            </span>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'backtest' && (
         <div className="backtest-tab">
           <h2 style={{ marginBottom: '1rem', color: 'var(--accent-primary)' }}><Brain size={24} style={{ verticalAlign: 'middle', marginRight: '8px' }}/>AI 백테스팅 및 딥러닝 훈련 현황</h2>
@@ -860,15 +963,28 @@ function App() {
 
         <div className="glass-card stat-card">
           <div className="stat-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <TrendingUp size={16} /> 누적 승률 / 실현 손익
+            <TrendingUp size={16} /> 누적 승률 (포지션 단위) / 실현 손익
           </div>
           <div className="stat-value text-success">
-            {winRate}%
+            {winRate}{winRate === '-' ? '' : '%'}
           </div>
           <div className="stat-subtitle" style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
-            <span>{winTrades.length} 승 / {lossTrades.length} 패</span>
+            <span title={`|수익률| ≤ ${BE_BAND_PCT}% 는 본전, 승률은 본전 제외`}>
+              포지션 {posStats.count}건: {posStats.wins} 승 / {posStats.losses} 패 / {posStats.breakeven} 본전
+            </span>
             <span style={{ color: realizedPnL_KRW >= 0 ? 'var(--success)' : 'var(--danger)' }}>
               {realizedPnL_KRW >= 0 ? '+' : ''}{formatCurrency(realizedPnL_KRW, 'KR')}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '4px 12px', marginTop: '8px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            <span>PF: <strong>{posStats.profitFactor === null ? (posStats.grossProfit > 0 ? '∞' : '-') : posStats.profitFactor.toFixed(2)}</strong></span>
+            <span title="수익률 ÷ 최초 손절 폭 (initial_stop 이 기록된 포지션만)">
+              R 기대값: <strong>{posStats.expectancyR === null ? '-' : `${posStats.expectancyR >= 0 ? '+' : ''}${posStats.expectancyR.toFixed(2)}R`}</strong>
+              {posStats.rCount > 0 && posStats.rCount < posStats.count ? ` (n=${posStats.rCount})` : ''}
+            </span>
+            <span>본전 비율: <strong>{fmtPct(posStats.breakevenRatio)}</strong></span>
+            <span title="분할 익절 1건을 각각 1건으로 센 기존 방식 (승률이 부풀려짐)">
+              행 단위 승률: <strong>{fmtPct(rowLevel.winRate)}</strong> ({rowLevel.count}행)
             </span>
           </div>
         </div>

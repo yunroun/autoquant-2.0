@@ -115,6 +115,23 @@ ENTRY_BLOCK_7D_GAIN_PCT = 0.25
 EARLY_TP_PCT = 9.0
 EARLY_TP_RATIO = 0.25
 
+# [청산 프로필] 판정 규칙은 strategy/exit_rules.py (오프라인 live_sim 과 단일 소스)
+#  - baseline (기본값): 현행 규칙 (+7% 본전 스탑, +9% 25% 조기 익절, 3×ATR 30% 분할, 고점 -10% 트레일링)
+#  - d               : P2 채택 후보 (본전 스탑은 1차 분할 익절 이후에만, 조기 익절 없음, 고점 - 2.0×ATR 트레일링)
+#                      진입 ATR(trades.entry_atr, sql/v8)이 없는 기존 포지션은 고점 -10% 트레일링으로 폴백
+# .env 의 EXIT_PROFILE 로 전체, EXIT_PROFILE_KR / EXIT_PROFILE_US / EXIT_PROFILE_CRYPTO 로 시장별 지정.
+# 알 수 없는 값은 baseline 으로 처리한다. 손절가를 낮추는 경우는 없다 (하드캡 -7% 는 진입 시 그대로).
+EXIT_PROFILE = os.environ.get("EXIT_PROFILE", "baseline").strip().lower() or "baseline"
+EXIT_PROFILE_BY_MARKET = {
+    m: (os.environ.get(f"EXIT_PROFILE_{m}", "").strip().lower() or None) for m in ("KR", "US", "CRYPTO")
+}
+EXIT_D_TRAILING_ATR_MULT = 2.0
+
+# [실전 소액 캡 상한] 대시보드(bot_settings)의 live_crypto_max_order_krw / live_crypto_max_exposure_krw 는
+# 이 값을 넘을 수 없다(봇이 min 으로 클램프, SQL CHECK 도 동일 상한). NULL(미설정)이면 캡 없이 기존 사이징.
+LIVE_CRYPTO_CAP_CEILING_KRW = 100_000_000
+UPBIT_MIN_ORDER_KRW = 5000   # 업비트 최소 주문 금액 (캡 적용 후 이보다 작으면 주문하지 않음)
+
 # BTC 레짐 필터 완충: BTC 현재가가 일봉 EMA20 x (1 + 버퍼) 를 초과해야만 신규 코인 매수 허용
 BTC_REGIME_BUFFER = 0.015
 

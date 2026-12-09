@@ -2,11 +2,32 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import uuid
+
 import config
 from supabase import create_client, Client
 from datetime import datetime, timezone, timedelta
 
 _supabase_client = None
+
+# sql/v8 로 추가되는 컬럼. DB 에 아직 없으면(PostgREST PGRST204) 이 키들을 빼고 한 번 재시도한다 (하위 호환).
+V8_TRADE_COLUMNS = ("entry_atr", "initial_stop", "position_id")
+V8_AI_LOG_COLUMNS = ("decision", "market", "tech_score", "final_score", "ai_ratio", "gate_result",
+                     "trade_id", "exit_profile")
+
+
+def _is_missing_column_error(e):
+    """PostgREST 스키마 캐시에 없는 컬럼으로 쓰기를 시도했을 때의 오류인지 (요청이 실행되기 전 거절 → 재시도 안전)."""
+    text = str(e)
+    return "PGRST204" in text or ("schema cache" in text and "column" in text)
+
+
+def _first_id(response):
+    try:
+        rows = response.data or []
+        return rows[0].get("id") if rows else None
+    except Exception:
+        return None
 
 def get_supabase() -> Client:
     global _supabase_client
@@ -17,27 +38,44 @@ def get_supabase() -> Client:
         return _supabase_client
     raise Exception("SUPABASE_URL and SUPABASE_KEY are required in config.py")
 
-def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, investment_amount, quantity, is_live=None):
-    """신규 거래 기록. 성공 시 True, 실패 시 False (실주문 후 실패면 호출부가 emergency_halt 처리)."""
+def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, investment_amount, quantity, is_live=None,
+                 entry_atr=None, initial_stop=None, position_id=None):
+    """
+    신규 거래 기록. 성공 시 거래 id(응답에 id 가 없으면 True), 실패 시 False.
+    (실주문 후 실패면 호출부가 emergency_halt 처리. 기존 호출부의 `if not db_ok` 판정과 호환)
+
+    v8 컬럼: entry_atr(진입 ATR, D 프로필 트레일링), initial_stop(최초 손절가, R 계산), position_id(분할 청산 묶음 키).
+    v8 SQL 적용 전 DB 면 해당 키를 빼고 한 번 재시도한다.
+    """
     if is_live is None:
         is_live = getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False)
+    trade_data = {
+        "market": market,
+        "ticker": ticker,
+        "name": name,
+        "buy_price": buy_price,
+        "target_price": target_price,
+        "stop_loss": stop_loss,
+        "investment_amount": investment_amount,
+        "quantity": quantity,
+        "status": "active",
+        "buy_time": datetime.now(timezone.utc).isoformat(),
+        "is_live": bool(is_live),
+        "entry_atr": entry_atr,
+        "initial_stop": stop_loss if initial_stop is None else initial_stop,
+        "position_id": position_id or str(uuid.uuid4()),
+    }
     try:
         supabase = get_supabase()
-        trade_data = {
-            "market": market,
-            "ticker": ticker,
-            "name": name,
-            "buy_price": buy_price,
-            "target_price": target_price,
-            "stop_loss": stop_loss,
-            "investment_amount": investment_amount,
-            "quantity": quantity,
-            "status": "active",
-            "buy_time": datetime.now(timezone.utc).isoformat(),
-            "is_live": bool(is_live)
-        }
-        supabase.table("trades").insert(trade_data).execute()
-        return True
+        try:
+            response = supabase.table("trades").insert(trade_data).execute()
+        except Exception as e:
+            if not _is_missing_column_error(e):
+                raise
+            print(f"[DB] trades v8 컬럼 없음 → 기존 형식으로 재시도 ({e})")
+            legacy = {k: v for k, v in trade_data.items() if k not in V8_TRADE_COLUMNS}
+            response = supabase.table("trades").insert(legacy).execute()
+        return _first_id(response) or True
     except Exception as e:
         print(f"[DB Error] insert_trade failed: {e}")
         return False
@@ -128,23 +166,29 @@ def get_sold_trades(limit=10, market=None):
         print(f"[DB Error] get_sold_trades failed: {e}")
         return []
 
-def get_portfolio_value():
+def get_portfolio_value(fx=None, is_live=None):
     """
     가상 투자 총 자산을 계산합니다.
-    총 자산 = 초기 시드머니 + 누적 실현 손익(Realized PnL)
+    총 자산 = 초기 시드머니 + 누적 실현 손익(Realized PnL, KRW)
     이 값을 기반으로 고정 비율(%) 포지션 사이징이 작동합니다.
+
+    [회계 수정] 미국 주식(US)의 sell/buy 가격은 USD 이므로 실현 손익에 환율을 곱해 KRW 로 환산한다.
+    (과거에는 USD 손익을 원화로 그대로 더해 1/1350 로 과소 반영됨)
+    fx 기본값은 USD_KRW_FALLBACK — 매수금 USD 환산(bot_stock)·노출 한도(get_invested_krw)와 같은 환율을 써서
+    사이징 판단의 기준을 일치시킨다. 실시간 환율을 쓰려면 호출부에서 fx 를 넘긴다.
+    is_live=False 를 주면 가상 거래 기록만 집계한다 (실전 모드에서 가상 강등 진입 시 사용).
     """
+    if fx is None:
+        fx = getattr(config, 'USD_KRW_FALLBACK', 1350)
     try:
         supabase = get_supabase()
-        sold = supabase.table("trades").select("buy_price,sell_price,quantity").eq("status", "sold").execute().data
-        
-        realized_pnl = 0
-        for t in sold:
-            buy_p = float(t.get("buy_price", 0))
-            sell_p = float(t.get("sell_price", 0))
-            qty = float(t.get("quantity", 0))
-            realized_pnl += (sell_p - buy_p) * qty
-        
+        query = supabase.table("trades").select("market,buy_price,sell_price,quantity").eq("status", "sold")
+        if is_live is not None:
+            query = query.eq("is_live", bool(is_live))
+        sold = query.execute().data
+
+        realized_pnl = sum(trade_pnl_krw(t, fx) for t in (sold or []))
+
         portfolio_value = config.INITIAL_VIRTUAL_BUDGET + realized_pnl
         return max(portfolio_value, config.INITIAL_VIRTUAL_BUDGET * 0.1)  # 최소 시드의 10%는 보장 (0원 방지)
     except Exception as e:
@@ -224,9 +268,11 @@ def update_trade_sold(trade_id, sell_price, reason):
         print(f"[DB Error] update_trade_sold failed: {e}")
         return False
 
-def update_trade_add_position(trade_id, new_quantity, new_investment, new_buy_price, new_target, new_stop_loss):
+def update_trade_add_position(trade_id, new_quantity, new_investment, new_buy_price, new_target, new_stop_loss,
+                              entry_atr=None, initial_stop=None):
     """
-    물타기(추가 매수) 후 평단가 및 목표가/손절가를 재계산하여 기존 액티브 데이터 덮어쓰기
+    물타기(추가 매수) 후 평단가 및 목표가/손절가를 재계산하여 기존 액티브 데이터 덮어쓰기.
+    (1차 익절 후 잔량 갱신에도 쓰인다. entry_atr/initial_stop 은 물타기 때만 넘긴다 — v8 컬럼, 없으면 빼고 재시도)
     """
     try:
         supabase = get_supabase()
@@ -237,7 +283,13 @@ def update_trade_add_position(trade_id, new_quantity, new_investment, new_buy_pr
             "target_price": new_target,
             "stop_loss": new_stop_loss
         }
-        supabase.table("trades").update(update_data).eq("id", trade_id).execute()
+        extra = {k: v for k, v in (("entry_atr", entry_atr), ("initial_stop", initial_stop)) if v is not None}
+        try:
+            supabase.table("trades").update({**update_data, **extra}).eq("id", trade_id).execute()
+        except Exception as e:
+            if not (extra and _is_missing_column_error(e)):
+                raise
+            supabase.table("trades").update(update_data).eq("id", trade_id).execute()
         return True
     except Exception as e:
         print(f"[DB Error] update_trade_add_position failed: {e}")
@@ -285,6 +337,10 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
             "sell_reason": reason,
             "is_live": active_trade.get("is_live", getattr(config, 'LIVE_CRYPTO', False) if active_trade["market"] == "CRYPTO" else getattr(config, 'LIVE_STOCK', False))
         }
+        # v8: 분할 청산 행도 같은 포지션으로 묶이도록 position_id 등을 그대로 복사 (컬럼이 있는 DB 에서만 키가 존재)
+        for k in V8_TRADE_COLUMNS:
+            if active_trade.get(k) is not None:
+                sold_data[k] = active_trade[k]
         supabase.table("trades").insert(sold_data).execute()
         return True
     except Exception as e:
@@ -310,6 +366,67 @@ def get_bot_settings():
         print(f"[DB Error] get_bot_settings failed: {e}")
     # fail-closed: 설정을 읽지 못하면(=DB 장애, 거래 기록 불가) 신규 매수를 멈춘다. 매도 감시는 paused_tickers 만 사용.
     return {"global_pause": True, "paused_tickers": [], "_fetch_failed": True}
+
+
+# ==========================================
+# 시장별·모드별 신규 진입 ON/OFF + 실전 소액 캡 (sql/v8 bot_settings 컬럼)
+# ==========================================
+def market_toggle_columns(market):
+    """시장 → (실전 토글 컬럼, 가상 토글 컬럼). 예: CRYPTO → ('crypto_live_enabled', 'crypto_virtual_enabled')."""
+    m = market.lower()
+    return f"{m}_live_enabled", f"{m}_virtual_enabled"
+
+
+def market_entry_mode(settings, market, live_requested):
+    """
+    이번 회차 신규 진입(신규 매수·물타기)을 어떤 모드로 할지 결정한다.
+    반환: 'live'(실주문) / 'virtual'(DB 가상 기록) / None(신규 진입 금지)
+
+    - settings 조회 실패(_fetch_failed) → None (fail-closed)
+    - v8 컬럼이 없으면(마이그레이션 전) True 로 간주 → 기존 동작 그대로
+    - 실전 요청(LIVE_*=True) + 실전 OFF + 가상 ON → 'virtual': 실주문 없이 가상 기록으로 데이터 수집 계속
+    - 시장 OFF 는 신규 진입만 막는다. 보유 포지션의 익절/손절 감시(bot_monitor)는 영향받지 않는다.
+    """
+    if not settings or settings.get("_fetch_failed"):
+        return None
+    live_col, virtual_col = market_toggle_columns(market)
+    live_on = settings.get(live_col)
+    virtual_on = settings.get(virtual_col)
+    live_on = True if live_on is None else bool(live_on)
+    virtual_on = True if virtual_on is None else bool(virtual_on)
+    if live_requested and live_on:
+        return "live"
+    if virtual_on:
+        return "virtual"
+    return None
+
+
+def _cap_value(raw, ceiling):
+    """캡 컬럼 값 → None(제한 없음) 또는 0 이상 ceiling 이하 금액. 숫자가 아니면 0 (= 실주문 차단, fail-closed)."""
+    if raw is None:
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    if v != v or v < 0:
+        return 0.0
+    return min(v, ceiling)
+
+
+def live_crypto_caps(settings):
+    """대시보드 실전 소액 캡 → (1회 주문 상한, 실전 총 노출 상한). None 은 제한 없음. config 상한으로 클램프."""
+    ceiling = float(getattr(config, "LIVE_CRYPTO_CAP_CEILING_KRW", 100_000_000))
+    settings = settings or {}
+    return (_cap_value(settings.get("live_crypto_max_order_krw"), ceiling),
+            _cap_value(settings.get("live_crypto_max_exposure_krw"), ceiling))
+
+
+def filter_trades_by_mode(trades, mode, market=None):
+    """활성 거래 중 해당 모드(live=is_live True / virtual=False)·시장 것만."""
+    want_live = mode == "live"
+    return [t for t in (trades or [])
+            if bool(t.get("is_live")) == want_live and (market is None or t.get("market") == market)]
 
 
 def set_global_pause(paused=True, reason=None):
@@ -448,18 +565,62 @@ def insert_weekly_briefing(record):
         return False
 
 
-def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS", market="CRYPTO"):
+def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS", market="CRYPTO", tech_score=None,
+                  ai_ratio=None, exit_profile=None, is_live=None):
+    """
+    AI 판단 기록. 반환: 새 ai_logs 행 id (응답에 없거나 실패면 None).
+
+    v8 확장 컬럼(decision, market, tech_score, ai_ratio, exit_profile)을 함께 기록한다. 과거에는 decision 을 계산하고도
+    저장하지 않았다. v8 SQL 적용 전 DB(PGRST204)면 기존 컬럼만으로 한 번 재시도한다.
+    진입 게이트 결과(gate_result)·최종 점수·trade_id 는 매수 판단이 끝난 뒤 update_ai_log_gate 로 채운다.
+    """
+    if is_live is None:
+        is_live = getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False)
+    base = {
+        "ticker": ticker,
+        "message": reasoning,
+        "score": score,
+        "is_live": bool(is_live),
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
+    extended = {**base, "decision": decision, "market": market, "tech_score": tech_score,
+                "ai_ratio": ai_ratio, "exit_profile": exit_profile}
     try:
         supabase = get_supabase()
-        supabase.table("ai_logs").insert({
-            "ticker": ticker,
-            "message": reasoning,
-            "score": score,
-            "is_live": getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False),
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }).execute()
+        try:
+            response = supabase.table("ai_logs").insert(extended).execute()
+        except Exception as e:
+            if not _is_missing_column_error(e):
+                raise
+            print(f"[DB] ai_logs v8 컬럼 없음 → 기존 형식으로 기록 ({e})")
+            response = supabase.table("ai_logs").insert(base).execute()
+        return _first_id(response)
     except Exception as e:
         print(f"[DB Error] insert_ai_log failed: {e}")
+        return None
+
+
+def update_ai_log_gate(log_id, gate_result, trade_id=None, final_score=None):
+    """
+    AI 로그에 진입 게이트 결과를 남긴다 (예: ENTERED, ENTERED_ADD, REJECTED_SCORE, REJECTED_EXPOSURE,
+    REJECTED_CHASE, REJECTED_LIVE_CAP, ORDER_FAILED, DB_FAILED). 로그 id 가 없거나 v8 컬럼이 없으면 조용히 False.
+    매매 흐름에 영향을 주지 않도록 예외를 밖으로 던지지 않는다.
+    """
+    if not log_id:
+        return False
+    payload = {"gate_result": gate_result}
+    if trade_id is not None and trade_id is not True:
+        payload["trade_id"] = trade_id
+    if final_score is not None:
+        payload["final_score"] = final_score
+    try:
+        supabase = get_supabase()
+        supabase.table("ai_logs").update(payload).eq("id", log_id).execute()
+        return True
+    except Exception as e:
+        if not _is_missing_column_error(e):
+            print(f"[DB Error] update_ai_log_gate failed: {e}")
+        return False
 
 def update_active_trade_current_price(trade_id, current_price):
     try:

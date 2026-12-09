@@ -76,28 +76,18 @@ from market.technical_indicators import (  # noqa: E402  (운영 지표·점수 
 from infra.db_client import calc_position_krw  # noqa: E402  (운영 매수금 산정 재사용, DB 호출 없음)
 
 # ==========================================
-# 청산 상태 머신
+# 청산 상태 머신 — 판정 규칙은 strategy/exit_rules.py (운영 bot_monitor 와 단일 소스)
 # ==========================================
-R_EARLY = "조기 중간 익절"
-R_FIRST = "1차 목표가 분할 익절"
-R_FINAL = "최종 목표가 전량 익절"
-R_STOP = "안전 손절"
-R_BE = "본전 스탑"
-R_TRAIL = "트레일링 스탑"
+from strategy import exit_rules  # noqa: E402
+from strategy.exit_rules import (  # noqa: E402,F401  (기존 import 경로 호환: ls.ExitParams, ls.R_* 등)
+    ExitParams, ExitState, R_EARLY, R_FIRST, R_FINAL, R_STOP, R_BE, R_TRAIL,
+)
+
 R_END = "기간 종료 청산"
-
-
-@dataclass(frozen=True)
-class ExitParams:
-    """청산 규칙 파라미터. 기본값 = 현행 운영 규칙. None 이면 해당 규칙 비활성."""
-    be_trigger_pct: Optional[float] = 7.0      # 수익률 +N% 도달 시 손절선을 매수가로 (본전 스탑)
-    be_only_after_partial: bool = False        # True 면 분할 익절 이후에만 본전 스탑 (P2 실험용)
-    early_tp_pct: Optional[float] = getattr(config, "EARLY_TP_PCT", 9.0)
-    early_tp_ratio: float = getattr(config, "EARLY_TP_RATIO", 0.25)
-    first_tp_ratio: float = 0.30               # 목표가 도달 시 분할 매도 비율
-    target_raise_mult: float = 1.5             # 잔량 목표가 = 가격 + (가격 - 매수가) × mult
-    trailing_pct: Optional[float] = 0.10       # 고점 대비 -10% 트레일링 (분할 익절 이후)
-    trailing_atr_mult: Optional[float] = None  # 설정 시 고점 - ATR × mult 트레일링 (trailing_pct 보다 우선, P2 실험용)
+if (getattr(config, "EARLY_TP_PCT", 9.0), getattr(config, "EARLY_TP_RATIO", 0.25)) != (9.0, 0.25):
+    # ExitParams 기본값은 운영 config 의 조기 익절 값과 같아야 한다 (다르면 baseline 재현이 깨짐)
+    print("[live_sim] 경고: config.EARLY_TP_PCT/RATIO 가 ExitParams 기본값(9.0/0.25)과 다릅니다. "
+          "exit_rules.params_from_config(config) 로 파라미터를 만드세요.")
 
 
 @dataclass(frozen=True)
@@ -154,22 +144,6 @@ def initial_levels(price, atr, ep: EntryParams = EntryParams()):
     return target, stop
 
 
-def _trail_level(peak, atr, p: ExitParams):
-    if p.trailing_atr_mult is not None and atr:
-        return peak - atr * p.trailing_atr_mult
-    if p.trailing_pct is not None:
-        return peak * (1 - p.trailing_pct)
-    return None
-
-
-def _loss_reason(st):
-    if st["partial_sold"]:
-        return R_TRAIL
-    if st["stop"] >= st["buy_price"] * (1 - 1e-9):
-        return R_BE
-    return R_STOP
-
-
 def _sell_partial(st, ratio, price, reason, fills):
     q = st["qty"] * ratio
     fills.append(Fill(reason, q, price, False))
@@ -179,40 +153,14 @@ def _sell_partial(st, ratio, price, reason, fills):
 
 
 def _tick(st, price, p: ExitParams, fills, atr):
-    """bot_monitor.check_active_trades 의 한 번 감시(현재가 = price)와 같은 판정."""
-    buy = st["buy_price"]
-    pnl = (price - buy) / buy * 100
-    if (p.be_trigger_pct is not None and pnl >= p.be_trigger_pct and st["stop"] < buy
-            and (st["partial_sold"] or not p.be_only_after_partial)):
-        st["stop"] = buy
-    partial = st["partial_sold"]
-    target = st["target"]
-    stop = st["stop"]
-    is_first = price >= target and not partial
-    is_final = price >= target and partial
-    is_loss = price <= stop
-
-    if (p.early_tp_pct is not None and pnl >= p.early_tp_pct and not partial
-            and price < target and not is_loss):
-        _sell_partial(st, p.early_tp_ratio, price, R_EARLY, fills)
-        st["stop"] = max(stop, buy)
-        st["peak"] = price
-        return
-    if is_first:
-        _sell_partial(st, p.first_tp_ratio, price, R_FIRST, fills)
-        st["target"] = price + (price - buy) * p.target_raise_mult
-        st["stop"] = buy
-        st["peak"] = price
-    elif partial and not is_final and not is_loss:
-        peak = st["peak"] or price
-        if price > peak:
-            peak = price
-            ts = _trail_level(peak, atr, p)
-            if ts is not None and ts > st["stop"]:
-                st["stop"] = ts
-        st["peak"] = peak
-    elif is_final or is_loss:
-        fills.append(Fill(R_FINAL if is_final else _loss_reason(st), st["qty"], price, True))
+    """bot_monitor.check_active_trades 의 한 번 감시(현재가 = price). 판정은 exit_rules.decide_exit 그대로."""
+    d = exit_rules.decide_exit(
+        ExitState(st["buy_price"], st["target"], st["stop"], st["peak"], st["partial_sold"], atr), price, p)
+    st["stop"], st["target"], st["peak"] = d.stop, d.target, d.peak
+    if d.action in (exit_rules.EARLY_TP, exit_rules.FIRST_TP):
+        _sell_partial(st, d.sell_ratio, price, d.reason, fills)
+    elif d.action == exit_rules.SELL_ALL:
+        fills.append(Fill(d.reason, st["qty"], price, True))
         st["qty"] = 0.0
         st["closed"] = True
 
@@ -263,7 +211,8 @@ def exit_step(position: Position, bar: Bar, params: Optional[ExitParams] = None)
     p = params or ExitParams()
     st = asdict(position)
     st["closed"] = False
-    atr = bar.atr if bar.atr else position.atr
+    # 트레일링 ATR = 진입 시점 ATR (운영 trades.entry_atr 와 동일). 진입 ATR 이 없을 때만 봉 ATR 사용.
+    atr = position.atr if position.atr else bar.atr
     fills: List[Fill] = []
 
     _tick(st, bar.open, p, fills, atr)                       # 시가(갭) 판정

@@ -246,12 +246,40 @@ def get_ai_score(best_candidate, market_type, db_market=None):
     if ai_ratio > 1.0: ai_ratio = 1.0
     if ai_ratio < 0.0: ai_ratio = 0.0
     
-    # [AI 로그 저장]
-    decision = "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
+    # [AI 로그 저장] decision·기술점수·권장 비중·청산 프로필까지 기록 (sql/v8). 게이트 결과는 봇이 나중에 채운다.
     actual_market = db_market if db_market else "CRYPTO"
-    db_client.insert_ai_log(ticker, reason_str, score, decision, market=actual_market)
-        
+    log_ai_decision(best_candidate, ticker, reason_str, score, ai_ratio, actual_market)
+
     return score, reason_str, ai_ratio
+
+
+# 마지막으로 기록한 AI 로그 id (종목명 → id). 봇이 매수 판단 후 update_ai_log_gate 로 게이트 결과를 연결할 때 사용.
+_last_log_ids = {}
+
+
+def decision_from_score(score):
+    return "BUY" if score >= 7 else "HOLD" if score >= 4 else "SKIP"
+
+
+def log_ai_decision(best_candidate, ticker, reason_str, score, ai_ratio, market):
+    try:
+        from strategy.exit_rules import params_from_config
+        exit_profile = params_from_config(config, market).profile
+    except Exception:
+        exit_profile = None
+    log_id = db_client.insert_ai_log(
+        ticker, reason_str, score, decision_from_score(score), market=market,
+        tech_score=best_candidate.get("score"), ai_ratio=ai_ratio, exit_profile=exit_profile)
+    if log_id:
+        _last_log_ids[ticker] = log_id
+    else:
+        _last_log_ids.pop(ticker, None)
+    return log_id
+
+
+def pop_last_log_id(ticker):
+    """get_ai_score 가 남긴 해당 종목(이름)의 AI 로그 id 를 꺼낸다 (없으면 None)."""
+    return _last_log_ids.pop(ticker, None)
 
 def evaluate_breaking_news(ticker, news_headlines):
     """

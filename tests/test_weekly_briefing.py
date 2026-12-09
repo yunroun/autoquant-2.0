@@ -90,7 +90,9 @@ class TestBuildAndMessage(unittest.TestCase):
     def test_message_contents_and_escaping(self):
         r = wb.build_weekly_briefing(self.NOW, SOLD, ACTIVE, REGIME, FX)
         msg = r["message"]
-        self.assertIn("청산 4건: 승 2 / 패 1 / 본전 1", msg)
+        # v8: 포지션 단위(분할 행 묶음) + 행 단위를 함께 표시. 이 픽스처는 분할 행이 없어 두 값이 같다
+        self.assertIn("포지션 단위</b> 4건: 승 2 / 패 1 / 본전 1", msg)
+        self.assertIn("행 단위(분할 익절 각 1건) 4건: 승 2 / 패 1 / 본전 1", msg)
         self.assertIn("66.7%", msg)
         self.assertIn("-10,000원", msg)
         self.assertIn("미실현 손익 합계: -4,000원", msg)

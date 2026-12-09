@@ -25,6 +25,24 @@ def _alert_once_per_day(kind, message):
         print(f"[Stock] 경고 발송 실패: {e}")
 
 
+def _pop_ai_log_id(name):
+    """get_ai_score 가 남긴 AI 로그 id (게이트 결과 연결용). AI 엔진이 없거나 실패하면 None."""
+    try:
+        from ai import ai_engine
+        fn = getattr(ai_engine, "pop_last_log_id", None)
+        return fn(name) if fn else None
+    except Exception:
+        return None
+
+
+def _gate(log_id, result, trade_id=None, final_score=None):
+    """AI 로그에 진입 게이트 결과 기록 (실패해도 매매 흐름에 영향 없음)."""
+    try:
+        db_client.update_ai_log_gate(log_id, result, trade_id=trade_id, final_score=final_score)
+    except Exception as e:
+        print(f"[Stock] AI 로그 게이트 기록 실패 (무시): {e}")
+
+
 def run_stock_bot():
     if safety.is_halted():
         print("[Stock] 긴급 정지 파일(.trading_halt)이 있어 신규 매수를 실행하지 않습니다.")
@@ -37,16 +55,24 @@ def run_stock_bot():
                             "⚠️ <b>[LIVE_STOCK 가드]</b>\nKIS 주문 API 가 구현되지 않아 주식은 가상 투자(is_live=False)로 처리됩니다. "
                             "실제 증권사 주문은 나가지 않습니다.")
 
+    # [시장·모드별 ON/OFF] 대시보드 bot_settings (sql/v8). 시장 OFF 는 신규 진입만 막고 보유 감시는 계속된다.
+    settings = db_client.get_bot_settings()
+    live_requested = getattr(config, 'LIVE_STOCK', False)
+    entry_modes = {m: db_client.market_entry_mode(settings, m, live_requested) for m in ("KR", "US")}
+    for m, mode in entry_modes.items():
+        if mode is None:
+            print(f"[Stock] 대시보드에서 {m} 신규 진입이 꺼져 있거나 설정 조회에 실패해 {m} 신규 매수를 건너뜁니다.")
+
     # [주식 시장 레짐 필터] 시장 대표 지수가 EMA20 아래로 꺾이면 신규 매수 차단/축소 (코인 BTC 필터와 동일 철학)
     regime_mult = {}
     candidates_kr, candidates_us = [], []
-    if is_kr_market_open():
+    if entry_modes["KR"] and is_kr_market_open():
         regime_mult["KR"] = get_stock_regime_multiplier("KR")
         if regime_mult["KR"] > 0:
             candidates_kr = get_stock_candidates("KR")
         else:
             print("[Stock Regime] 한국 시장 약세(지수 EMA20 대폭 하회). 한국 주식 신규 매수를 전면 차단합니다.")
-    if is_us_market_open():
+    if entry_modes["US"] and is_us_market_open():
         regime_mult["US"] = get_stock_regime_multiplier("US")
         if regime_mult["US"] > 0:
             candidates_us = get_stock_candidates("US")
@@ -88,7 +114,9 @@ def run_stock_bot():
     # ---------------------------
     ai_eval_count = 0
     for best in all_candidates:
-        active_trades = db_client.get_active_trades()
+        entry_mode = entry_modes.get(best.get("market")) or "virtual"
+        # 해당 진입 모드(실전/가상) 기록만으로 슬롯·노출·물타기를 판단 (실전 코인 투자금이 가상 주식 한도를 잠식하지 않도록)
+        active_trades = db_client.filter_trades_by_mode(db_client.get_active_trades(), entry_mode)
         # [가중 슬롯] 무손실(1차 익절+본전스탑 락) 종목은 0.5슬롯만 차지. 단, 물리적 보유 수 하드캡은 절대 초과 불가
         raw_slots, weighted_slots = db_client.count_stock_slots(active_trades)
         max_stock_positions = getattr(config, 'MAX_STOCK_POSITIONS', 5)
@@ -120,13 +148,16 @@ def run_stock_bot():
         # AI 엔진에 raw 지표 통째로 전달
         db_market_type = best.get("market") # "KR" or "US"
         ai_score, ai_reason, ai_ratio = get_ai_score(best, "주식", db_market_type)
-        
+        ai_log_id = _pop_ai_log_id(best["name"])
+
         print(f" -> AI 점수: {ai_score}점 / 사유: {ai_reason} / 권장비중: {int(ai_ratio*100)}%")
         best['score'] += ai_score
         best['internal_reason'] += f" | [AI 딥러닝 판단] {ai_reason} (+{ai_score}점, 권장비중 {int(ai_ratio*100)}%)"
+        final_score = best["score"]
 
         if best["score"] < 14 or ai_ratio <= 0.0 or ai_score < 4:
             print(f"[Stock] 최종 점수 미달({best['score']}점) 또는 AI 투자 거절. {best['name']} 패스합니다.")
+            _gate(ai_log_id, "REJECTED_SCORE", final_score=final_score)
             continue
 
         atr = best.get("atr", best["price"] * 0.03)  
@@ -149,6 +180,7 @@ def run_stock_bot():
         max_total_krw = portfolio_value * getattr(config, 'MAX_TOTAL_EXPOSURE_PCT', 0.70)
         if invested_krw + position_krw > max_total_krw:
             print(f"[Stock] 총 투자 비중 상한 도달 (투자 {invested_krw:,.0f}원 + 신규 {position_krw:,.0f}원 > 한도 {max_total_krw:,.0f}원). 매수를 보류합니다.")
+            _gate(ai_log_id, "REJECTED_EXPOSURE", final_score=final_score)
             continue
 
         if is_kr:
@@ -166,6 +198,7 @@ def run_stock_bot():
         current_price = stock_market.get_current_stock_price(ticker_id)
         if current_price and current_price > best["price"] * 1.015:
             print(f"[Stock] AI 대기 중 {best['name']} 가격 1.5% 이상 급등(Slippage). 뇌동매매 방지를 위해 추격 매수를 취소합니다.")
+            _gate(ai_log_id, "REJECTED_CHASE", final_score=final_score)
             continue
             
         if getattr(config, 'LIVE_STOCK', False):
@@ -192,14 +225,16 @@ def run_stock_bot():
             # [무한 매수 방지] 현재가가 평단가 대비 최소 3% 하락한 상태가 아니면 매수 보류 (단타 무한 매수 방지)
             if best["price"] > old_avg_price * 0.97:
                 print(f"[Stock] {best['name']} 이미 보유 중. 물타기 조건(-3% 하락)을 만족하지 않아 매수를 보류합니다.")
+                _gate(ai_log_id, "REJECTED_ADD_RULE", final_score=final_score)
                 continue
-                
+
             # [최대 투자 한도 방어 (블랙홀 방지)]
             max_buys = getattr(config, 'MAX_ADDITIONAL_BUYS', 3)
             base_amt = config.INVEST_AMOUNT_KRW if is_kr else config.INVEST_AMOUNT_USD
             max_exposure = base_amt * (max_buys + 1.05)
             if old_inv + investment_amount > max_exposure:
                 print(f"[Stock] {best['name']} 최대 물타기 허용 한도 도달! 더 이상 물을 타지 않고 존버(Hold) 모드에 돌입합니다.")
+                _gate(ai_log_id, "REJECTED_ADD_RULE", final_score=final_score)
                 continue
             
             # 이미 보유 중인 경우 -> 추가 매수(물타기) 계산
@@ -219,15 +254,21 @@ def run_stock_bot():
             old_target = float(existing_trade.get("target_price", 0))
             old_stop_loss = float(existing_trade.get("stop_loss", 0))
             
-            db_client.update_trade_add_position(
+            db_ok = db_client.update_trade_add_position(
                 trade_id=existing_trade["id"],
                 new_quantity=new_qty,
                 new_investment=new_inv,
                 new_buy_price=new_avg_price,
                 new_target=target_price,
-                new_stop_loss=stop_loss
+                new_stop_loss=stop_loss,
+                entry_atr=atr,
+                initial_stop=stop_loss,
             )
-            
+            if not db_ok:
+                _gate(ai_log_id, "DB_FAILED", final_score=final_score)
+                continue
+            _gate(ai_log_id, "ENTERED_ADD", trade_id=existing_trade["id"], final_score=final_score)
+
             format_price = f"{new_avg_price:,.2f}" if not is_kr else f"{new_avg_price:,.0f}"
             format_target = f"{target_price:,.2f}" if not is_kr else f"{target_price:,.0f}"
 
@@ -266,7 +307,7 @@ def run_stock_bot():
             if stop_loss >= best["price"]:
                 stop_loss = stop_loss_cap
             
-            db_client.insert_trade(
+            db_ok = db_client.insert_trade(
                 market=best["market"],
                 ticker=ticker_id,
                 name=best["name"],
@@ -275,8 +316,16 @@ def run_stock_bot():
                 stop_loss=stop_loss,
                 investment_amount=investment_amount,
                 quantity=quantity,
+                is_live=entry_mode == "live",
+                entry_atr=atr,
+                initial_stop=stop_loss,
             )
-            
+            if not db_ok:
+                # 주식은 실주문이 없으므로(KIS 미구현) 기록 실패 시 알림만 생략하고 다음 후보로
+                _gate(ai_log_id, "DB_FAILED", final_score=final_score)
+                continue
+            _gate(ai_log_id, "ENTERED", trade_id=db_ok, final_score=final_score)
+
             format_price = f"{new_avg_price:,.2f}" if not is_kr else f"{new_avg_price:,.0f}"
             format_target = f"{target_price:,.2f}" if not is_kr else f"{target_price:,.0f}"
 

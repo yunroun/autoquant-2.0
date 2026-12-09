@@ -15,6 +15,7 @@ from infra import telegram_ui
 import config
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
+from strategy import exit_rules
 
 # last_seen_headlines = {}  # [뉴스 비활성화]
 
@@ -223,34 +224,33 @@ def check_active_trades():
         mode = _trade_mode(trade)
         bot_type = _bot_type(trade)
 
+        # === 청산 판정: strategy/exit_rules.decide_exit (오프라인 live_sim 과 같은 함수) ===
+        # 여기서는 결정된 동작의 부수효과(DB 반영·실주문·알림)만 기존 순서대로 실행한다.
+        exit_params = exit_rules.params_from_config(config, market)
+        already_partial_sold = bool(trade.get('partial_sold', False))
+        state = exit_rules.ExitState(
+            buy_price=buy_price, target=target_price, stop=stop_loss,
+            peak=_float_or_zero(trade.get('peak_price')), partial_sold=already_partial_sold,
+            atr=_entry_atr(trade),
+        )
+        decision = exit_rules.decide_exit(state, current_price, exit_params)
+
         # === 본전 스탑 (Breakeven Stop) ===
-        # 수익률이 7% 이상 도달했을 때 손절가가 매수가 미만이라면 매수가로 상향
-        if pnl >= 7.0 and stop_loss < buy_price:
+        # baseline: 수익률 +7% 도달 시 손절가가 매수가 미만이면 매수가로 상향 / d: 1차 분할 익절 이후에만
+        if decision.be_raised:
             db_client.update_trade_stop_loss(trade_id, buy_price)
             stop_loss = buy_price
             print(f"[Breakeven Stop] {name} 수익률 {pnl:.2f}% 도달 → 손절가를 본전({buy_price:,.0f})으로 상향하여 무손실 보장")
 
-        # 1차 익절(30%) 조건: 현재가가 타겟가 도달 + 아직 분할매도를 안 한 상태
-        already_partial_sold = trade.get('partial_sold', False)
-        is_first_profit = (current_price >= target_price) and not already_partial_sold
-
-        # 2차(전량) 익절 조건: 이미 1차 익절을 해서 분할매도 완료된 상태에서 타겟가 재도달
-        is_final_profit = (current_price >= target_price) and already_partial_sold
-
-        is_loss = current_price <= stop_loss
-
         inv_amt = float(trade.get('investment_amount', 1000000))
         qty = float(trade.get('quantity', inv_amt / buy_price))
 
-        # === 조기 중간 익절 (Early Take-Profit) ===
+        # === 조기 중간 익절 (Early Take-Profit) — baseline 전용 ===
         # +9% 도달 시 보유 수량의 25% 선제 익절. 잔여 75% 의 손절선은 본전(진입가) 이상으로 고정하고,
-        # 기존 ATR 목표가는 '2차 목표가'로 유지(partial_sold=True 이므로 재도달 시 전량 익절, 트레일링 -10% 적용).
-        # 단, 이미 목표가에 도달했거나(1차 익절 로직 우선) 손절 조건이면 건너뜀.
-        early_tp_pct = getattr(config, 'EARLY_TP_PCT', 9.0)
-        early_tp_ratio = getattr(config, 'EARLY_TP_RATIO', 0.25)
-        if (pnl >= early_tp_pct and not already_partial_sold
-                and current_price < target_price and not is_loss):
-            reason = f"조기 중간 익절 (+{early_tp_pct:.0f}% 도달, {int(early_tp_ratio*100)}% 분할 익절)"
+        # 기존 ATR 목표가는 '2차 목표가'로 유지(partial_sold=True 이므로 재도달 시 전량 익절, 트레일링 적용).
+        if decision.action == exit_rules.EARLY_TP:
+            early_tp_ratio = decision.sell_ratio
+            reason = f"조기 중간 익절 (+{exit_params.early_tp_pct:.0f}% 도달, {int(early_tp_ratio*100)}% 분할 익절)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
 
             sell_qty = qty * early_tp_ratio
@@ -295,14 +295,15 @@ def check_active_trades():
                 is_profit=True,
                 currency=currency
             )
-            telegram_ui.send_telegram_message(msg, bot_type=bot_type)
+            telegram_ui.send_telegram_message(_mode_tagged(msg, trade), bot_type=bot_type)
             continue
 
-        if is_first_profit:
-            reason = "1차 목표가 도달 (30% 분할 익절)"
+        if decision.action == exit_rules.FIRST_TP:
+            first_ratio = decision.sell_ratio
+            reason = f"1차 목표가 도달 ({int(round(first_ratio*100))}% 분할 익절)"
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
 
-            sell_qty = qty * 0.3
+            sell_qty = qty * first_ratio
             # [실전 매도 처리]
             if mode == "live_blocked":
                 _live_blocked_alert(trade, reason)
@@ -318,7 +319,7 @@ def check_active_trades():
                 if actual_price > 0:
                     current_price = actual_price
             # 주식 실주문(KIS)은 미구현: config.LIVE_STOCK 은 KIS_ORDER_IMPLEMENTED=False 인 동안 항상 False(가상 처리)
-            sold_ratio = (sell_qty / qty) if qty > 0 else 0.3
+            sold_ratio = (sell_qty / qty) if qty > 0 else first_ratio
             remaining_qty = qty - sell_qty
 
             # 매도분 기록 (잔여 수량/투자금 감소 + partial_sold)
@@ -327,9 +328,8 @@ def check_active_trades():
                     safety.emergency_halt(f"{name} 1차 익절 실주문 체결 후 DB 기록 실패", trade_id, bot_type)
                 continue
 
-            # 남은 물량에 대해 목표가(Target) 상향, 손절가(Stop)를 본전(Buy Price)으로 올려 트레일링 스탑 적용
-            new_target = current_price + (current_price - buy_price) * 1.5  # 목표가를 더 높임
-            new_stop_loss = buy_price  # 손절가를 본전으로 올려서 최소 무손실 보장
+            # 남은 물량: 목표가 상향(체결가 기준), 손절가 = 본전 → 이후 트레일링 스탑
+            new_target, new_stop_loss = exit_rules.first_tp_levels(current_price, buy_price, exit_params)
             if not db_client.update_trade_add_position(trade_id, remaining_qty, inv_amt * (1 - sold_ratio),
                                                        buy_price, new_target, new_stop_loss):
                 if mode == "live":
@@ -340,6 +340,7 @@ def check_active_trades():
             # 최고가 추적 시작: 현재 1차 익절 가격을 초기 최고가로 기록
             db_client.update_peak_price(trade_id, current_price)
 
+            remain_pct = int(round((1 - sold_ratio) * 100))
             msg = telegram_ui.format_partial_sell_notification(
                 market_type="코인" if market == "CRYPTO" else "주식",
                 symbol=name,
@@ -349,33 +350,24 @@ def check_active_trades():
                 partial_quantity=sell_qty,
                 remaining_investment=inv_amt * (1 - sold_ratio),
                 remaining_quantity=remaining_qty,
-                reason=reason + "\n➡️ 남은 70%는 손절가를 본전으로 올리고 추세를 끝까지 홀딩합니다!",
+                reason=reason + f"\n➡️ 남은 {remain_pct}%는 손절가를 본전으로 올리고 추세를 끝까지 홀딩합니다!",
                 is_profit=True,
                 currency=currency
             )
-            telegram_ui.send_telegram_message(msg, bot_type=bot_type)
+            telegram_ui.send_telegram_message(_mode_tagged(msg, trade), bot_type=bot_type)
 
-        elif already_partial_sold and not is_final_profit and not is_loss:
+        elif decision.action == exit_rules.TRAIL:
             # === 동적 트레일링 스탑: 1차 익절 완료 후 남은 물량의 최고점 추적 ===
-            peak_price = float(trade.get('peak_price', 0) or 0)
-            if peak_price == 0:
-                peak_price = current_price  # peak_price 없으면 현재가로 초기화
+            if decision.peak_changed:
+                db_client.update_peak_price(trade_id, decision.peak)
+            if decision.stop_changed:
+                # 최고점 대비 트레일 레벨을 새 손절가로 (단, 기존 손절가(최소 본전)보다 높을 때만)
+                db_client.update_trade_stop_loss(trade_id, decision.stop)
+                print(f"[Trailing] {name} 신고가 {decision.peak:,.0f} → 손절가 {decision.stop:,.0f}로 상향 "
+                      f"({exit_rules.describe_trailing(exit_params)})")
 
-            if current_price > peak_price:
-                # 신고가 갱신! 최고가와 손절가를 함께 끌어올림
-                peak_price = current_price
-                db_client.update_peak_price(trade_id, peak_price)
-
-                # 최고점 대비 10% 하락 지점을 새 손절가로 (단, 최소 본전 이상 보장)
-                trailing_stop = peak_price * 0.90
-                if trailing_stop > stop_loss:
-                    db_client.update_trade_stop_loss(trade_id, trailing_stop)
-                    print(f"[Trailing] {name} 신고가 {peak_price:,.0f} → 손절가 {trailing_stop:,.0f}로 상향")
-
-        elif is_final_profit or is_loss:
-            reason = "최종 목표가 도달 (전량 익절)" if is_final_profit else "안전 손절가 도달 (전량 손절)"
-            if already_partial_sold and is_loss:
-                reason = "트레일링 스탑 (최고점 대비 -10% 도달)"
+        elif decision.action == exit_rules.SELL_ALL:
+            reason = _sell_all_reason_text(decision.reason, exit_params)
             print(f"[{reason}] {name} (수익률: {pnl:.2f}%)")
 
             # [결함 A 수정] DB 의 quantity 는 분할 익절 후 이미 '잔여 수량'이다.
@@ -408,8 +400,40 @@ def check_active_trades():
                 investment_amount=inv_amt, quantity=sell_qty,
                 reason=reason, is_profit=pnl>0, currency=currency
             )
-            telegram_ui.send_telegram_message(msg, bot_type=bot_type)
+            telegram_ui.send_telegram_message(_mode_tagged(msg, trade), bot_type=bot_type)
 
+
+def _mode_tagged(msg, trade):
+    """거래 기록의 is_live 기준으로 [실전]/[가상] 꼬리표를 단다.
+    (send_telegram_message 는 config.LIVE_* 로 꼬리표를 붙이므로, 실전 모드에서 가상으로 강등 진입한 거래가
+    '실전'으로 표시되지 않도록 기록 기준 꼬리표를 먼저 붙여 둔다.)"""
+    if "<b>[실전 투자]</b>" in msg or "<b>[가상 투자]</b>" in msg:
+        return msg
+    return ("💰 <b>[실전 투자]</b>\n" if trade.get('is_live') else "🎮 <b>[가상 투자]</b>\n") + msg
+
+
+def _float_or_zero(v):
+    try:
+        f = float(v or 0)
+        return f if f == f else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _entry_atr(trade):
+    """trades.entry_atr (sql/v8). 없거나 0 이하면 None → D 프로필도 고점 -10% 트레일링으로 폴백."""
+    v = _float_or_zero(trade.get('entry_atr'))
+    return v if v > 0 else None
+
+
+def _sell_all_reason_text(reason_code, exit_params):
+    if reason_code == exit_rules.R_FINAL:
+        return "최종 목표가 도달 (전량 익절)"
+    if reason_code == exit_rules.R_TRAIL:
+        return f"트레일링 스탑 ({exit_rules.describe_trailing(exit_params)} 도달)"
+    if reason_code == exit_rules.R_BE:
+        return "본전 스탑 도달 (전량 청산)"
+    return "안전 손절가 도달 (전량 손절)"
 
 def check_pending_sells(now=None):
     """
@@ -487,7 +511,7 @@ def check_pending_sells(now=None):
             reason=PANIC_SELL_REASON,
             is_profit=pnl > 0, currency=currency
         )
-        telegram_ui.send_telegram_message(msg, bot_type=bot_type)
+        telegram_ui.send_telegram_message(_mode_tagged(msg, trade), bot_type=bot_type)
 
 def check_news_for_holdings():
     # [뉴스 비활성화] 자동 손절/트레일링이 리스크 관리를 대체하므로 뉴스 크롤링 중단.

@@ -7,23 +7,69 @@ from market.crypto_market import get_crypto_candidates
 from ai.ai_translator import translate_to_beginner
 from infra.telegram_ui import send_telegram_message, format_buy_recommendation, format_additional_buy_notification
 from infra import db_client
+from infra import safety
+from datetime import datetime, timezone, timedelta
+
+_KST = timezone(timedelta(hours=9))
+_alerted_today = set()   # {(경고 종류, KST 날짜)} - 스케줄러 프로세스 안에서 같은 경고는 하루 1회만 발송
 
 
-def run_crypto_bot():
-    from market.crypto_market import get_btc_trend_multiplier
-    btc_multiplier = get_btc_trend_multiplier()
-    
-    # [고정 비율 포지션 사이징] 총 자산 대비 3%씩 투자
-    portfolio_value = db_client.get_portfolio_value()
+def _alert_once_per_day(kind, message):
+    key = (kind, datetime.now(_KST).date().isoformat())
+    if key in _alerted_today:
+        return
+    _alerted_today.add(key)
+    try:
+        send_telegram_message(message, bot_type="crypto")
+    except Exception as e:
+        print(f"[Crypto] 경고 발송 실패: {e}")
+
+
+def resolve_portfolio_value():
+    """
+    매수 기준 자산 결정. 실전 모드에서 업비트 총자산 조회가 실패(0 이하)하면 None 을 반환해 매수를 막는다.
+    [결함 C 수정] 과거에는 조회 실패 시 가상 자산(DB 기반 약 1,000만 원)으로 폴백해 실제 잔고와 무관한 금액으로 실주문을 냈다.
+    """
     if getattr(config, 'LIVE_CRYPTO', False):
         import market.upbit_api as upbit_api
         live_portfolio = upbit_api.get_total_krw_value()
-        if live_portfolio > 0:
-            portfolio_value = live_portfolio
-            print(f"[Crypto] 실전 투자 모드: 업비트 실제 총 자산({live_portfolio:,.0f}원) 연동 완료!")
-    
+        if not live_portfolio or live_portfolio <= 0:
+            return None
+        print(f"[Crypto] 실전 투자 모드: 업비트 실제 총 자산({live_portfolio:,.0f}원) 연동 완료!")
+        return live_portfolio
+    return db_client.get_portfolio_value()
+
+
+def run_crypto_bot():
+    if safety.is_halted():
+        print("[Crypto] 긴급 정지 파일(.trading_halt)이 있어 신규 매수를 실행하지 않습니다.")
+        return
+
+    from market.crypto_market import get_btc_trend_multiplier
+    btc_multiplier = get_btc_trend_multiplier()
+
+    # [고정 비율 포지션 사이징] 총 자산 대비 POSITION_SIZE_PCT 씩 투자
+    portfolio_value = resolve_portfolio_value()
+    if portfolio_value is None:
+        print("[Crypto] 업비트 총자산 조회 실패 → 실전 매수를 차단합니다. (가상 자산 폴백 금지)")
+        _alert_once_per_day("upbit-capital-fail",
+                            "⚠️ <b>[실전 매수 차단]</b>\n업비트 총자산 조회에 실패해 이번 회차 신규 매수를 건너뜁니다.\n"
+                            "API 키 권한·IP 허용 목록·업비트 점검 여부를 확인해 주세요.")
+        return
+
+    # [일일 손실 킬스위치] 당일(KST) 코인 실현 손실이 기준 자산의 DAILY_LOSS_LIMIT_PCT 를 넘으면 당일 신규 매수 중단
+    blocked, today_pnl, limit_krw = db_client.check_daily_loss_limit(portfolio_value, markets=("CRYPTO",))
+    if blocked:
+        pnl_text = "조회 실패" if today_pnl is None else f"{today_pnl:,.0f}원"
+        print(f"[Crypto Kill Switch] 당일 실현 손익 {pnl_text} (한도 -{limit_krw:,.0f}원) → 오늘 신규 매수 중단")
+        _alert_once_per_day("daily-loss",
+                            f"🛑 <b>[일일 손실 킬스위치]</b>\n오늘(KST) 코인 실현 손익: {pnl_text}\n"
+                            f"한도: -{limit_krw:,.0f}원 (기준 자산의 {getattr(config, 'DAILY_LOSS_LIMIT_PCT', 0.05)*100:.0f}%)\n"
+                            "오늘은 신규 매수/물타기를 하지 않습니다. 보유 종목 익절/손절 감시는 계속됩니다.")
+        return
+
     base_position = portfolio_value * config.POSITION_SIZE_PCT
-    print(f"[Portfolio] 현재 기준 총 자산: {portfolio_value:,.0f}원 → 1회 최대 매수금(3%): {base_position:,.0f}원")
+    print(f"[Portfolio] 현재 기준 총 자산: {portfolio_value:,.0f}원 → 1회 기본 매수금({config.POSITION_SIZE_PCT*100:.0f}%): {base_position:,.0f}원")
     
     if btc_multiplier < 0.5:
         print(f"[Crypto Regime] BTC 강력 하락장/경계선 감지 (배율 {btc_multiplier:.2f}, EMA20 +{getattr(config, 'BTC_REGIME_BUFFER', 0.015)*100:.1f}% 미달). 모든 신규 매수를 전면 차단합니다.")
@@ -162,13 +208,15 @@ def run_crypto_bot():
             print(f"[Crypto] AI 대기 중 {best['name']} 가격 1.5% 이상 급등(Slippage). 뇌동매매를 방지하기 위해 추격 매수를 취소합니다.")
             continue
             
+        live_order_placed = False
         if config.LIVE_CRYPTO:
             import market.upbit_api as upbit_api
             success, actual_price, executed_vol, msg = upbit_api.buy_market_order(ticker_id, investment_amount)
             if not success:
                 print(f"[Crypto] 실전 매수 실패로 DB 업데이트 건너뜀: {msg}")
                 continue
-            
+            live_order_placed = True
+
             if actual_price > 0 and executed_vol > 0:
                 best["price"] = actual_price
                 investment_amount = actual_price * executed_vol
@@ -192,7 +240,7 @@ def run_crypto_bot():
             old_target = float(existing_trade.get("target_price", 0))
             old_stop_loss = float(existing_trade.get("stop_loss", 0))
             
-            db_client.update_trade_add_position(
+            db_ok = db_client.update_trade_add_position(
                 trade_id=existing_trade["id"],
                 new_quantity=new_qty,
                 new_investment=new_inv,
@@ -200,7 +248,13 @@ def run_crypto_bot():
                 new_target=target_price,
                 new_stop_loss=stop_loss
             )
-            
+            if not db_ok:
+                if live_order_placed:
+                    # [결함 B 수정] 거래소에서는 샀는데 DB 수량이 안 늘어난 상태 → 즉시 정지
+                    safety.emergency_halt(f"{best['name']} 물타기 실주문 체결 후 DB 기록 실패", existing_trade["id"], "crypto")
+                    return
+                continue
+
             format_price = f"{new_avg_price:,.0f}"
             format_target = f"{target_price:,.0f}"
 
@@ -239,7 +293,7 @@ def run_crypto_bot():
             if stop_loss >= best["price"]:
                 stop_loss = stop_loss_cap
             
-            db_client.insert_trade(
+            db_ok = db_client.insert_trade(
                 market="CRYPTO",
                 ticker=ticker_id,
                 name=best["name"],
@@ -249,6 +303,12 @@ def run_crypto_bot():
                 investment_amount=investment_amount,
                 quantity=quantity,
             )
+            if not db_ok:
+                if live_order_placed:
+                    # [결함 B 수정] 거래소에 코인이 생겼는데 DB 에 없음 → 감시 불가(방치) → 즉시 정지
+                    safety.emergency_halt(f"{best['name']} 신규 실주문 매수 체결 후 DB 기록 실패", None, "crypto")
+                    return
+                continue
             new_entries_today += 1
             
             format_price = f"{new_avg_price:,.0f}"

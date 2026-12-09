@@ -26,6 +26,39 @@ function App() {
 
   const logsEndRef = useRef(null)
 
+  // 관리자 로그인 (Supabase Auth). RLS 적용 후 일시정지/긴급매도는 로그인한 관리자만 가능
+  const [session, setSession] = useState(null)
+  const [loginOpen, setLoginOpen] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session))
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => setSession(newSession))
+    return () => listener.subscription.unsubscribe()
+  }, [])
+
+  const handleLogin = async (e) => {
+    e.preventDefault()
+    const { error: loginError } = await supabase.auth.signInWithPassword({ email: loginEmail, password: loginPassword })
+    if (loginError) {
+      alert(`로그인 실패: ${loginError.message}`)
+      return
+    }
+    setLoginPassword('')
+    setLoginOpen(false)
+  }
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut()
+  }
+
+  const permissionHint = (err) => {
+    const text = `${err?.code || ''} ${err?.message || ''}`
+    if (/42501|permission|row-level|JWT|401|403/i.test(text)) return '\n(관리자 계정으로 로그인했는지 확인하세요)'
+    return ''
+  }
+
   useEffect(() => {
     fetchTrades()
     fetchExchangeRate()
@@ -144,7 +177,7 @@ function App() {
       const { data, error } = await supabase
         .from('trades')
         .select('*')
-        .neq('status', 'pending_sell') // Hide pending sells to look like they vanished instantly
+        // pending_sell(긴급 매도 대기)도 표시: 봇이 실제 체결을 확인하기 전까지는 아직 보유 중인 포지션이다
         .order('buy_time', { ascending: false })
 
       if (error) throw error
@@ -219,54 +252,64 @@ function App() {
 
   // --- Handlers ---
   const toggleGlobalPause = async () => {
-    const newPause = !botSettings.global_pause
+    const prevPause = botSettings.global_pause
+    const newPause = !prevPause
     setBotSettings(prev => ({ ...prev, global_pause: newPause }))
-    try {
-      await supabase.from('bot_settings').update({ global_pause: newPause }).eq('id', 1)
-    } catch (err) {
-      console.error(err)
+    const { error: updateError } = await supabase.from('bot_settings')
+      .update({ global_pause: newPause, updated_at: new Date().toISOString() }).eq('id', 1)
+    if (updateError) {
+      console.error(updateError)
+      setBotSettings(prev => ({ ...prev, global_pause: prevPause }))
+      alert(`봇 일시정지 변경 실패: ${updateError.message}${permissionHint(updateError)}`)
     }
   }
 
   const toggleTickerPause = async (ticker) => {
-    let newTickers = [...(botSettings.paused_tickers || [])]
+    const prevTickers = [...(botSettings.paused_tickers || [])]
+    let newTickers = [...prevTickers]
     if (newTickers.includes(ticker)) newTickers = newTickers.filter(t => t !== ticker)
-    else newTickers.push(ticker)
-    
+    else {
+      // 종목 일시정지는 해당 종목의 익절/손절 감시까지 멈춘다
+      if (!window.confirm(`[${ticker}] 감시를 일시정지하면 익절/손절(트레일링 포함)도 실행되지 않습니다. 계속할까요?`)) return
+      newTickers.push(ticker)
+    }
+
     setBotSettings(prev => ({ ...prev, paused_tickers: newTickers }))
-    try {
-      await supabase.from('bot_settings').update({ paused_tickers: newTickers }).eq('id', 1)
-    } catch (err) {
-      console.error(err)
+    const { error: updateError } = await supabase.from('bot_settings')
+      .update({ paused_tickers: newTickers, updated_at: new Date().toISOString() }).eq('id', 1)
+    if (updateError) {
+      console.error(updateError)
+      setBotSettings(prev => ({ ...prev, paused_tickers: prevTickers }))
+      alert(`종목 일시정지 변경 실패: ${updateError.message}${permissionHint(updateError)}`)
     }
   }
 
-  const emergencySell = async (ticker) => {
-    if(!window.confirm(`정말 [${ticker}] 종목을 즉시 시장가 매도하시겠습니까?`)) return;
-    try {
-      // Find the active trade for this ticker to get its current price
-      const targetTrade = trades.find(t => t.ticker === ticker && t.status === 'active')
-      if (!targetTrade) {
-        alert('해당 종목의 활성 거래를 찾을 수 없습니다.')
-        return
-      }
-      const sellPrice = targetTrade.current_price || targetTrade.buy_price
-      const now = new Date().toISOString()
-      
-      // Directly mark as sold with sell_price and sell_time so it appears in charts immediately
-      await supabase.from('trades').update({ 
-        status: 'sold', 
-        sell_price: sellPrice,
-        sell_time: now,
-        sell_reason: '긴급 사용자 원격 매도 (Panic Sell)'
-      }).eq('ticker', ticker).eq('status', 'active')
-      
-      alert(`[${ticker}] 긴급 매도가 완료되었습니다!`)
-      fetchTrades()
-    } catch (err) {
-      console.error(err)
-      alert('매도 명령 전송 실패')
+  const emergencySell = async (trade) => {
+    if (!trade || trade.status !== 'active') {
+      alert('활성 상태의 거래만 긴급 매도할 수 있습니다.')
+      return
     }
+    if (!window.confirm(`정말 [${trade.ticker}] 종목을 즉시 시장가 매도하시겠습니까?\n(매도 요청 후 봇이 거래소 체결을 확인하면 '매도 완료'로 바뀝니다)`)) return
+
+    // 1순위: request_panic_sell RPC (관리자 검증 + active → pending_sell 전환만 수행)
+    let { error: rpcError } = await supabase.rpc('request_panic_sell', { p_trade_id: trade.id })
+
+    // v7 마이그레이션 적용 전(함수 없음: PGRST202)에는 pending_sell 상태 전환으로 대체.
+    // 어느 경우든 대시보드가 직접 'sold' 로 덮어쓰지 않는다 (실제 매도·sold 전환은 EC2 bot_monitor 담당).
+    if (rpcError && rpcError.code === 'PGRST202') {
+      const { error: updateError } = await supabase.from('trades')
+        .update({ status: 'pending_sell' })
+        .eq('id', trade.id).eq('status', 'active')
+      rpcError = updateError
+    }
+
+    if (rpcError) {
+      console.error(rpcError)
+      alert(`긴급 매도 요청 실패: ${rpcError.message}${permissionHint(rpcError)}`)
+      return
+    }
+    alert(`[${trade.ticker}] 긴급 매도 요청이 접수되었습니다.\n봇이 거래소 체결을 확인하면 매도 완료로 표시됩니다. (실패 시 텔레그램 경고)`)
+    fetchTrades()
   }
 
   // --- Helpers ---
@@ -331,7 +374,8 @@ function App() {
     return false;
   });
 
-  const activeTrades = filteredTrades.filter(t => t.status === 'active')
+  // pending_sell(긴급 매도 대기)은 봇이 체결을 확인하기 전까지 보유 중으로 취급
+  const activeTrades = filteredTrades.filter(t => t.status === 'active' || t.status === 'pending_sell')
   
   const rawSoldTrades = filteredTrades.filter(t => t.status === 'sold');
   const groupedSoldMap = new Map();
@@ -539,6 +583,31 @@ function App() {
             <Power size={18} />
             {botSettings.global_pause ? '봇 가동 중지됨 (Paused)' : '엔진 정상 가동중 (Active)'}
           </button>
+          {session ? (
+            <button
+              onClick={handleLogout}
+              title={session.user?.email}
+              style={{ padding: '0.5rem 1rem', borderRadius: '2rem', cursor: 'pointer', background: 'transparent', color: 'var(--text-secondary)', border: '1px solid rgba(255,255,255,0.2)' }}
+            >
+              관리자 로그아웃
+            </button>
+          ) : loginOpen ? (
+            <form onSubmit={handleLogin} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <input type="email" required placeholder="관리자 이메일" value={loginEmail} onChange={e => setLoginEmail(e.target.value)}
+                autoComplete="username" style={{ padding: '0.4rem 0.6rem', borderRadius: '8px' }} />
+              <input type="password" required placeholder="비밀번호" value={loginPassword} onChange={e => setLoginPassword(e.target.value)}
+                autoComplete="current-password" style={{ padding: '0.4rem 0.6rem', borderRadius: '8px' }} />
+              <button type="submit" style={{ padding: '0.4rem 0.8rem', borderRadius: '8px', cursor: 'pointer' }}>로그인</button>
+              <button type="button" onClick={() => setLoginOpen(false)} style={{ padding: '0.4rem 0.8rem', borderRadius: '8px', cursor: 'pointer' }}>취소</button>
+            </form>
+          ) : (
+            <button
+              onClick={() => setLoginOpen(true)}
+              style={{ padding: '0.5rem 1rem', borderRadius: '2rem', cursor: 'pointer', background: 'transparent', color: 'var(--text-secondary)', border: '1px solid rgba(255,255,255,0.2)' }}
+            >
+              관리자 로그인
+            </button>
+          )}
           <div className="glass-card" style={{ padding: '0.5rem 1rem', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.9rem' }}>
             <DollarSign size={16} className="text-success" />
             <span style={{ color: 'var(--text-secondary)' }}>실시간 환율:</span>
@@ -976,12 +1045,13 @@ function App() {
                           >
                             {isPaused ? <PlayCircle size={18} /> : <PauseCircle size={18} />}
                           </button>
-                          <button 
-                            onClick={() => emergencySell(trade.ticker)}
-                            title="즉시 시장가 매도"
-                            style={{ background: 'var(--danger-glow)', border: '1px solid var(--danger)', color: 'var(--danger)', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.8rem', fontWeight: 'bold' }}
+                          <button
+                            onClick={() => emergencySell(trade)}
+                            disabled={trade.status === 'pending_sell'}
+                            title={trade.status === 'pending_sell' ? '긴급 매도 요청 처리 중 (봇이 거래소 체결 확인 대기)' : '즉시 시장가 매도'}
+                            style={{ background: 'var(--danger-glow)', border: '1px solid var(--danger)', color: 'var(--danger)', borderRadius: '6px', padding: '4px 8px', cursor: trade.status === 'pending_sell' ? 'wait' : 'pointer', opacity: trade.status === 'pending_sell' ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.8rem', fontWeight: 'bold' }}
                           >
-                            <ShieldAlert size={16} /> 매도
+                            <ShieldAlert size={16} /> {trade.status === 'pending_sell' ? '매도 대기중' : '매도'}
                           </button>
                         </div>
                       </td>

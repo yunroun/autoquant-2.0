@@ -45,4 +45,5 @@ dashboard/.vercel/
 # Misc
 *.docx
 .monitor_heartbeat
+.trading_halt
 ai/gemini_lock.txt

@@ -16,7 +16,13 @@ SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
 
 # 실전 투자(Real Trading) 스위치 - 자산군별 분리
 LIVE_CRYPTO = os.environ.get("LIVE_CRYPTO", "False").lower() == "true"
-LIVE_STOCK = os.environ.get("LIVE_STOCK", "False").lower() == "true"
+
+# [LIVE_STOCK 가드] KIS 주문 API(매수/매도)가 아직 구현되지 않았으므로, .env 에서 LIVE_STOCK=True 를
+# 요청하더라도 실제 주문 없이 '실전' 기록(is_live=True)이 남지 않도록 실효값을 False 로 강제한다.
+# KIS 주문 모듈을 구현·검증한 뒤에만 KIS_ORDER_IMPLEMENTED 를 True 로 바꾼다.
+LIVE_STOCK_REQUESTED = os.environ.get("LIVE_STOCK", "False").lower() == "true"
+KIS_ORDER_IMPLEMENTED = False
+LIVE_STOCK = LIVE_STOCK_REQUESTED and KIS_ORDER_IMPLEMENTED
 
 # 업비트 실전 매매 API 키
 UPBIT_ACCESS_KEY = os.environ.get("UPBIT_ACCESS_KEY", "")
@@ -114,6 +120,19 @@ BTC_REGIME_BUFFER = 0.015
 
 # 일일(UTC 기준) 신규 코인 진입 종목 수 상한 (알트 동시 진입 쏠림 방지)
 MAX_NEW_CRYPTO_PER_DAY = 2
+
+# [일일 손실 킬스위치] 당일(KST 00:00 이후) 실현 손익이 기준 자산의 -N% 이하이면 당일 신규 매수/물타기 차단.
+# 코인 봇은 CRYPTO 청산분, 주식 봇은 KR/US 청산분만 집계한다. 조회 실패 시에도 매수를 차단한다(fail-closed).
+DAILY_LOSS_LIMIT_PCT = 0.05
+
+# [긴급 매도] 실주문 실패 시 재시도 간격(초) 과 동일 건 텔레그램 경고 최소 간격(초)
+PENDING_SELL_RETRY_SEC = 60
+PENDING_SELL_ALERT_INTERVAL_SEC = 600
+
+# [주간 브리핑] 매주 일요일 21시(KST) 발송 채널 ('crypto' 또는 'stock' 텔레그램 봇)
+WEEKLY_BRIEFING_WEEKDAY = 6   # 0=월 ... 6=일
+WEEKLY_BRIEFING_HOUR = 21
+WEEKLY_BRIEFING_BOT_TYPE = "crypto"
 
 # ==========================================
 # 3. 투자 대상 종목 (Target Markets)

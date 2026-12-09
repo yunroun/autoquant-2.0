@@ -7,9 +7,36 @@ from market.stock_market import get_stock_candidates, is_kr_market_open, is_us_m
 from ai.ai_translator import translate_to_beginner
 from infra.telegram_ui import send_telegram_message, format_buy_recommendation, format_additional_buy_notification
 from infra import db_client
+from infra import safety
+from datetime import datetime, timezone, timedelta
+
+_KST = timezone(timedelta(hours=9))
+_alerted_today = set()   # {(경고 종류, KST 날짜)} - 같은 경고는 하루 1회만
+
+
+def _alert_once_per_day(kind, message):
+    key = (kind, datetime.now(_KST).date().isoformat())
+    if key in _alerted_today:
+        return
+    _alerted_today.add(key)
+    try:
+        send_telegram_message(message, bot_type="stock")
+    except Exception as e:
+        print(f"[Stock] 경고 발송 실패: {e}")
 
 
 def run_stock_bot():
+    if safety.is_halted():
+        print("[Stock] 긴급 정지 파일(.trading_halt)이 있어 신규 매수를 실행하지 않습니다.")
+        return
+
+    # [LIVE_STOCK 가드] KIS 주문 미구현 상태에서는 config.LIVE_STOCK 이 False 로 강제되어 is_live=False 로 기록된다.
+    if getattr(config, 'LIVE_STOCK_REQUESTED', False) and not getattr(config, 'LIVE_STOCK', False):
+        print("[Stock] LIVE_STOCK=True 요청됨, 그러나 KIS 주문 미구현 → 가상 투자로 처리합니다.")
+        _alert_once_per_day("live-stock-guard",
+                            "⚠️ <b>[LIVE_STOCK 가드]</b>\nKIS 주문 API 가 구현되지 않아 주식은 가상 투자(is_live=False)로 처리됩니다. "
+                            "실제 증권사 주문은 나가지 않습니다.")
+
     # [주식 시장 레짐 필터] 시장 대표 지수가 EMA20 아래로 꺾이면 신규 매수 차단/축소 (코인 BTC 필터와 동일 철학)
     regime_mult = {}
     candidates_kr, candidates_us = [], []
@@ -34,6 +61,17 @@ def run_stock_bot():
 
     # [고정 비율 포지션 사이징] 총 자산 대비 POSITION_SIZE_PCT(10%)씩 투자
     portfolio_value = db_client.get_portfolio_value()
+
+    # [일일 손실 킬스위치] 당일(KST) 주식(KR/US) 실현 손실이 기준 자산의 DAILY_LOSS_LIMIT_PCT 를 넘으면 당일 신규 매수 중단
+    blocked, today_pnl, limit_krw = db_client.check_daily_loss_limit(portfolio_value, markets=("KR", "US"))
+    if blocked:
+        pnl_text = "조회 실패" if today_pnl is None else f"{today_pnl:,.0f}원"
+        print(f"[Stock Kill Switch] 당일 실현 손익 {pnl_text} (한도 -{limit_krw:,.0f}원) → 오늘 신규 매수 중단")
+        _alert_once_per_day("daily-loss",
+                            f"🛑 <b>[일일 손실 킬스위치]</b>\n오늘(KST) 주식 실현 손익: {pnl_text}\n"
+                            f"한도: -{limit_krw:,.0f}원\n오늘은 신규 매수/물타기를 하지 않습니다.")
+        return
+
     base_position_krw = portfolio_value * config.POSITION_SIZE_PCT
     print(f"[Portfolio] 현재 총 자산: {portfolio_value:,.0f}원 → 1회 기본 매수금: {base_position_krw:,.0f}원")
 
@@ -132,6 +170,7 @@ def run_stock_bot():
             
         if getattr(config, 'LIVE_STOCK', False):
             # 향후 한국투자증권 등 주식 증권사 API 연동 지점
+            # (KIS_ORDER_IMPLEMENTED=True 로 바꾸기 전에 반드시 아래 주문 로직과 DB 실패 시 safety.emergency_halt 처리를 구현할 것)
             # import market.stock_broker_api as broker_api
             # success, actual_price, executed_vol, msg = broker_api.buy_market_order(ticker_id, investment_amount)
             # if not success:

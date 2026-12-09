@@ -4,7 +4,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
 from supabase import create_client, Client
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 _supabase_client = None
 
@@ -17,7 +17,10 @@ def get_supabase() -> Client:
         return _supabase_client
     raise Exception("SUPABASE_URL and SUPABASE_KEY are required in config.py")
 
-def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, investment_amount, quantity):
+def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, investment_amount, quantity, is_live=None):
+    """신규 거래 기록. 성공 시 True, 실패 시 False (실주문 후 실패면 호출부가 emergency_halt 처리)."""
+    if is_live is None:
+        is_live = getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False)
     try:
         supabase = get_supabase()
         trade_data = {
@@ -31,11 +34,13 @@ def insert_trade(market, ticker, name, buy_price, target_price, stop_loss, inves
             "quantity": quantity,
             "status": "active",
             "buy_time": datetime.now(timezone.utc).isoformat(),
-            "is_live": getattr(config, 'LIVE_CRYPTO', False) if market == "CRYPTO" else getattr(config, 'LIVE_STOCK', False)
+            "is_live": bool(is_live)
         }
         supabase.table("trades").insert(trade_data).execute()
+        return True
     except Exception as e:
         print(f"[DB Error] insert_trade failed: {e}")
+        return False
 
 def get_active_trades():
     try:
@@ -214,8 +219,10 @@ def update_trade_sold(trade_id, sell_price, reason):
             "sell_time": now,
             "sell_reason": reason
         }).eq("id", trade_id).execute()
+        return True
     except Exception as e:
         print(f"[DB Error] update_trade_sold failed: {e}")
+        return False
 
 def update_trade_add_position(trade_id, new_quantity, new_investment, new_buy_price, new_target, new_stop_loss):
     """
@@ -231,8 +238,10 @@ def update_trade_add_position(trade_id, new_quantity, new_investment, new_buy_pr
             "stop_loss": new_stop_loss
         }
         supabase.table("trades").update(update_data).eq("id", trade_id).execute()
+        return True
     except Exception as e:
         print(f"[DB Error] update_trade_add_position failed: {e}")
+        return False
 
 def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
     """
@@ -277,8 +286,10 @@ def update_trade_partial_sell(active_trade, sell_price, reason, sold_ratio=0.5):
             "is_live": active_trade.get("is_live", getattr(config, 'LIVE_CRYPTO', False) if active_trade["market"] == "CRYPTO" else getattr(config, 'LIVE_STOCK', False))
         }
         supabase.table("trades").insert(sold_data).execute()
+        return True
     except Exception as e:
         print(f"[DB Error] update_trade_partial_sell failed: {e}")
+        return False
 
 def get_pending_sells():
     try:
@@ -297,7 +308,25 @@ def get_bot_settings():
             return response.data[0]
     except Exception as e:
         print(f"[DB Error] get_bot_settings failed: {e}")
-    return {"global_pause": False, "paused_tickers": []}
+    # fail-closed: 설정을 읽지 못하면(=DB 장애, 거래 기록 불가) 신규 매수를 멈춘다. 매도 감시는 paused_tickers 만 사용.
+    return {"global_pause": True, "paused_tickers": [], "_fetch_failed": True}
+
+
+def set_global_pause(paused=True, reason=None):
+    """bot_settings.global_pause 전환. 성공 시 True. (긴급 정지용, last_error 컬럼에 사유 기록 시도)"""
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        supabase = get_supabase()
+        supabase.table("bot_settings").update({"global_pause": paused, "updated_at": now}).eq("id", 1).execute()
+    except Exception as e:
+        print(f"[DB Error] set_global_pause failed: {e}")
+        return False
+    if reason:
+        try:
+            supabase.table("bot_settings").update({"last_error": str(reason)[:500]}).eq("id", 1).execute()
+        except Exception as e:
+            print(f"[DB Error] set_global_pause last_error 기록 실패 (무시): {e}")
+    return True
 
 def update_live_capital(amount):
     try:
@@ -320,9 +349,103 @@ def update_live_capital_breakdown(total: float, upbit: float, kis: float):
             "live_capital": total,
             "upbit_capital": upbit,
             "kis_capital": kis,
+            # DB 하트비트: bot_monitor 자산 동기화 스레드가 최소 5분마다 호출 → 피루/대시보드가 봇 생존 판단에 사용
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         }).eq("id", 1).execute()
+        return True
     except Exception as e:
         print(f"[DB Error] update_live_capital_breakdown failed: {e}")
+        return False
+
+
+# ==========================================
+# 일일 손실 킬스위치
+# ==========================================
+KST = timezone(timedelta(hours=9))
+
+
+def kst_day_start_utc(now=None):
+    """KST 기준 오늘 00:00 을 UTC datetime 으로 반환."""
+    now = now or datetime.now(timezone.utc)
+    kst_now = now.astimezone(KST)
+    return kst_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def trade_pnl_krw(row, fx=None):
+    """청산 1건의 실현 손익(KRW). 미국 주식은 USD 손익 × 환율."""
+    if fx is None:
+        fx = getattr(config, 'USD_KRW_FALLBACK', 1350)
+    try:
+        pnl = (float(row.get("sell_price") or 0) - float(row.get("buy_price") or 0)) * float(row.get("quantity") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return pnl * fx if row.get("market") == "US" else pnl
+
+
+def get_realized_pnl_since(since_utc, markets, fx=None):
+    """since_utc 이후 청산(sold)된 거래의 실현 손익 합계(KRW). 조회 실패 시 None."""
+    try:
+        supabase = get_supabase()
+        rows = (supabase.table("trades").select("market,buy_price,sell_price,quantity")
+                .eq("status", "sold").gte("sell_time", since_utc.isoformat())
+                .in_("market", list(markets)).execute().data)
+    except Exception as e:
+        print(f"[DB Error] get_realized_pnl_since failed: {e}")
+        return None
+    return sum(trade_pnl_krw(r, fx) for r in (rows or []))
+
+
+def check_daily_loss_limit(portfolio_value, markets, limit_pct=None, now=None):
+    """
+    일일 손실 킬스위치. (blocked, today_pnl_krw, limit_krw) 반환.
+    당일(KST) 실현 손익 <= -(portfolio_value × limit_pct) 이면 blocked=True.
+    손익 조회에 실패하거나 기준 자산이 0 이하이면 fail-closed 로 blocked=True.
+    """
+    if limit_pct is None:
+        limit_pct = getattr(config, 'DAILY_LOSS_LIMIT_PCT', 0.05)
+    if not portfolio_value or portfolio_value <= 0:
+        return True, None, 0.0
+    limit_krw = portfolio_value * limit_pct
+    pnl = get_realized_pnl_since(kst_day_start_utc(now), markets)
+    if pnl is None:
+        return True, None, limit_krw
+    return pnl <= -limit_krw, pnl, limit_krw
+
+
+# ==========================================
+# 주간 브리핑 저장소 (sql/v7_security_rls_and_briefings.sql 의 weekly_briefings)
+# ==========================================
+def get_trades_sold_between(start_utc, end_utc):
+    """기간 내 청산 거래 목록. 실패 시 None."""
+    try:
+        supabase = get_supabase()
+        return (supabase.table("trades").select("*").eq("status", "sold")
+                .gte("sell_time", start_utc.isoformat()).lt("sell_time", end_utc.isoformat())
+                .order("sell_time").execute().data) or []
+    except Exception as e:
+        print(f"[DB Error] get_trades_sold_between failed: {e}")
+        return None
+
+
+def weekly_briefing_exists(week_key):
+    """해당 주차 브리핑이 이미 저장됐으면 True, 없으면 False, 조회 실패(테이블 미생성 등) 시 None."""
+    try:
+        supabase = get_supabase()
+        rows = supabase.table("weekly_briefings").select("id").eq("week_key", week_key).limit(1).execute().data
+        return bool(rows)
+    except Exception as e:
+        print(f"[DB Error] weekly_briefing_exists failed: {e}")
+        return None
+
+
+def insert_weekly_briefing(record):
+    try:
+        supabase = get_supabase()
+        supabase.table("weekly_briefings").insert(record).execute()
+        return True
+    except Exception as e:
+        print(f"[DB Error] insert_weekly_briefing failed: {e}")
+        return False
 
 
 def insert_ai_log(ticker, reasoning, score=None, decision="AI_ANALYSIS", market="CRYPTO"):

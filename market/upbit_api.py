@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 import requests
 import sys
 import time
+from decimal import Decimal, ROUND_DOWN
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
@@ -57,6 +58,37 @@ def get_balance(currency="KRW"):
     except Exception as e:
         print(f"[Upbit API Exception] {e}")
         return 0.0
+
+def get_coin_balance(ticker):
+    """
+    매도 가능한 코인 수량(balance, 미체결 주문에 묶인 locked 제외)을 반환합니다.
+    보유하지 않으면 0.0, 키 미설정·API 오류 등으로 확인할 수 없으면 None 을 반환합니다.
+    (None 과 0.0 을 구분해야 '조회 실패'를 '잔고 없음'으로 오판해 DB 를 덮어쓰지 않습니다.)
+    """
+    if not config.UPBIT_ACCESS_KEY or not config.UPBIT_SECRET_KEY:
+        return None
+    currency = ticker.split("-", 1)[1] if ticker.startswith("KRW-") else ticker
+    url = f"{config.UPBIT_API_URL}/accounts"
+    try:
+        headers = get_auth_headers()
+        res = requests.get(url, headers=headers, timeout=5)
+        if not res.ok:
+            print(f"[Upbit API Error] get_coin_balance failed: {res.status_code} {res.text}")
+            return None
+        for acc in res.json():
+            if acc.get('currency') == currency:
+                return float(acc.get('balance', 0) or 0)
+        return 0.0
+    except Exception as e:
+        print(f"[Upbit API Exception] get_coin_balance: {e}")
+        return None
+
+
+def format_volume(volume):
+    """업비트 주문 수량 문자열(소수 8자리, 내림). float 의 '1e-05' 같은 지수 표기와 잔고 초과 반올림을 방지."""
+    d = Decimal(str(volume)).quantize(Decimal("0.00000001"), rounding=ROUND_DOWN)
+    return format(d, "f")
+
 
 def get_total_krw_value():
     """
@@ -179,10 +211,14 @@ def sell_market_order(ticker, volume):
         ticker = f"KRW-{ticker}"
 
     url = f"{config.UPBIT_API_URL}/orders"
+    volume_str = format_volume(volume)
+    if Decimal(volume_str) <= 0:
+        return False, 0.0, "매도 수량이 0 입니다."
+
     query = {
         'market': ticker,
         'side': 'ask',
-        'volume': str(volume),
+        'volume': volume_str,
         'ord_type': 'market', # 시장가 매도
     }
 
